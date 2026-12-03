@@ -19,6 +19,13 @@ app.add_middleware(
     allow_headers=['*'],
 )
 app.include_router(auth.router)
+from .routers import phygital_agent
+app.include_router(phygital_agent.router)
+app.include_router(phygital_agent.ui_router)
+_agent_original_html = dashboard_email_milestone_patch._html
+def _agent_html():
+    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script></body>')
+dashboard_email_milestone_patch._html = _agent_html
 app.include_router(super_admin.router)
 app.include_router(super_admin_email_pause.router)
 app.include_router(access_control.router)
@@ -137,6 +144,7 @@ def _escalation_loop():
 @app.on_event('startup')
 def startup():
     global _escalation_thread_started
+    phygital_agent.start()
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:

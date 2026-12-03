@@ -3,7 +3,6 @@ import os
 import threading
 import time
 from datetime import datetime, timezone
-import requests
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import text
@@ -70,7 +69,7 @@ def inspect_tree(tree):
     return {"nodes": len(nodes), "tested": tested, "failures": failures}
 
 def run_checks():
-    result = {"at": datetime.now(timezone.utc).isoformat(), "database": "error", "trees": [], "bridge": "unknown", "ai_configured": bool(os.getenv("OPENAI_API_KEY") and os.getenv("PHYGITAL_AGENT_MODEL")), "live_chat_tests": "disabled"}
+    result = {"at": datetime.now(timezone.utc).isoformat(), "database": "error", "trees": [], "bridge": "unknown", "ai_configured": False, "live_chat_tests": "disabled"}
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
@@ -107,7 +106,7 @@ def start():
 @router.get("/status")
 def status():
     with _lock:
-        return {"enabled": os.getenv("PHYGITAL_AGENT_ENABLED") == "1", "latest": _history[-1] if _history else None, "history_count": len(_history), "routing": routing_config(), "ai_configured": bool(os.getenv("OPENAI_API_KEY") and os.getenv("PHYGITAL_AGENT_MODEL"))}
+        return {"enabled": os.getenv("PHYGITAL_AGENT_ENABLED") == "1", "latest": _history[-1] if _history else None, "history_count": len(_history), "routing": routing_config(), "ai_configured": False}
 
 @router.post("/run")
 def run():
@@ -115,21 +114,20 @@ def run():
 
 @router.post("/diagnose")
 def diagnose():
-    key, model = os.getenv("OPENAI_API_KEY"), os.getenv("PHYGITAL_AGENT_MODEL")
-    if not key or not model:
-        raise HTTPException(503, "Configura la clave y modelo de IA en Render")
     with _lock:
         if not _history:
             raise HTTPException(409, "Ejecuta una revisión primero")
         latest = _history[-1]
-    # Allowlist only aggregate counts. No company names, messages, phones, tokens or logs.
-    summary = {"database": latest["database"], "bridge": latest["bridge"], "tree_count": len(latest["trees"]), "nodes": sum(t["nodes"] for t in latest["trees"]), "tested": sum(t["tested"] for t in latest["trees"]), "failures": sum(t["failures"] for t in latest["trees"]), "check_error": bool(latest.get("check_error"))}
-    try:
-        response = requests.post("https://api.openai.com/v1/chat/completions", headers={"Authorization": "Bearer " + key}, json={"model": model, "messages": [{"role":"system","content":"Diagnostica estas métricas técnicas en español. Distingue hipótesis de hechos. Sugiere pruebas seguras sin ejecutar cambios."},{"role":"user","content":str(summary)}]}, timeout=30)
-        response.raise_for_status()
-        return {"diagnosis": response.json()["choices"][0]["message"]["content"]}
-    except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
-        raise HTTPException(502, "No se pudo completar el diagnóstico de IA")
+    findings = []
+    if latest["database"] != "ok":
+        findings.append("Revisar conexión PostgreSQL.")
+    if latest["bridge"] != "recent_poll":
+        findings.append("No hay confirmación reciente del puente; revisar Android y registros.")
+    if any(t["failures"] for t in latest["trees"]):
+        findings.append("Revisar destinos y coincidencias de los árboles.")
+    if latest.get("check_error"):
+        findings.append("Revisión incompleta; consultar registros del servidor.")
+    return {"diagnosis": findings or ["Sin incidencias en las verificaciones ejecutadas."], "mode": "local_rules", "live_chat_tests": "disabled"}
 
 # This script contains no protected information. Every data endpoint enforces
 # the exact primary-admin identity on the server, independently of browser role.
@@ -157,15 +155,15 @@ JS = r"""
      if(token!==localStorage.getItem('phygital_token'))return;
      if(!identity.is_super_admin){remove();return;}
      if(button)return;
-     button=document.createElement('button');button.textContent='Agente AI';
+     button=document.createElement('button');button.textContent='Agente supervisor';
      button.style.cssText='position:fixed;bottom:16px;right:16px;z-index:9000;width:auto;padding:12px;';
      button.onclick=async()=>{
        if(panel){panel.remove();panel=null;return;}
        panel=document.createElement('section');
        panel.style.cssText='position:fixed;inset:6% 5%;overflow:auto;background:#fff;color:#17202a;border:1px solid #999;border-radius:12px;padding:18px;z-index:9001;';
-       const title=document.createElement('h2');title.textContent='Phygital Agent AI — Admin';panel.append(title);
+       const title=document.createElement('h2');title.textContent='Phygital Agent — Admin';panel.append(title);
        const output=document.createElement('pre');output.style.whiteSpace='pre-wrap';output.textContent='Consultando...';
-       for(const [label,path,method] of [['Estado','/api/agent/status','GET'],['Ejecutar revisión','/api/agent/run','POST'],['Diagnosticar con IA','/api/agent/diagnose','POST']]){
+       for(const [label,path,method] of [['Estado','/api/agent/status','GET'],['Ejecutar revisión','/api/agent/run','POST'],['Diagnóstico local','/api/agent/diagnose','POST']]){
          const b=document.createElement('button');b.textContent=label;b.style.width='auto';b.onclick=async()=>{b.disabled=true;try{output.textContent=JSON.stringify(await call(path,method),null,2)}catch(e){output.textContent=e.message}finally{b.disabled=false}};panel.append(b);
        }
        const close=document.createElement('button');close.textContent='Cerrar';close.style.width='auto';close.onclick=()=>{panel.remove();panel=null};panel.append(close,output);document.body.append(panel);

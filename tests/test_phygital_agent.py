@@ -40,3 +40,10 @@ def test_reject_same_test_and_bot(monkeypatch):
     for key in ("PHYGITAL_MONITOR_PHONE", "PHYGITAL_BOT_PHONE", "PHYGITAL_TEST_PHONE"):
         monkeypatch.setenv(key, "5500000000")
     assert not routing_config()["configured"]
+
+
+def test_local_diagnosis_needs_no_api(monkeypatch):
+    from app.routers import phygital_agent as agent
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr(agent, "_history", [{"database":"ok","bridge":"recent_poll","trees":[]}])
+    assert agent.diagnose()["mode"] == "local_rules"

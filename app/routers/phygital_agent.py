@@ -17,6 +17,23 @@ _lock = threading.Lock()
 _history = []
 _started = False
 
+def routing_config():
+    """Private deployment configuration; never return phone numbers in API output."""
+    import re
+    def phone(key):
+        value = re.sub(r"[^0-9]", "", os.getenv(key, ""))
+        return "52" + value if len(value) == 10 else value
+    monitor = phone("PHYGITAL_MONITOR_PHONE")
+    test = phone("PHYGITAL_TEST_PHONE")
+    bot = phone("PHYGITAL_BOT_PHONE")
+    valid = all(re.fullmatch(r"52[0-9]{10}", x) for x in (monitor, test, bot))
+    return {"configured": bool(valid and test != bot and test != monitor),
+            "self_monitor": bool(monitor and monitor == bot),
+            "alert_route": "admin_dashboard" if monitor and monitor == bot else "not_enabled",
+            "test_transport": "disabled",
+            "whatsapp_package": "com.whatsapp.w4b",
+            "device_model": os.getenv("PHYGITAL_DEVICE_MODEL", "Honor X7d")}
+
 def inspect_tree(tree):
     nodes = tree.get("nodos") or tree.get("nodes") or {}
     root = tree.get("nodo_raiz") or tree.get("root") or "inicio"
@@ -90,7 +107,7 @@ def start():
 @router.get("/status")
 def status():
     with _lock:
-        return {"enabled": os.getenv("PHYGITAL_AGENT_ENABLED") == "1", "latest": _history[-1] if _history else None, "history_count": len(_history), "ai_configured": bool(os.getenv("OPENAI_API_KEY") and os.getenv("PHYGITAL_AGENT_MODEL"))}
+        return {"enabled": os.getenv("PHYGITAL_AGENT_ENABLED") == "1", "latest": _history[-1] if _history else None, "history_count": len(_history), "routing": routing_config(), "ai_configured": bool(os.getenv("OPENAI_API_KEY") and os.getenv("PHYGITAL_AGENT_MODEL"))}
 
 @router.post("/run")
 def run():

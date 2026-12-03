@@ -21,3 +21,22 @@ def test_missing_root():
 def test_wrong_destination():
     tree={"nodos":{"inicio":{"opciones":[{"comando":"1","siguiente":"missing"}]}}}
     assert inspect_tree(tree)["failures"]>=1
+
+
+def test_self_monitor_routes_to_admin(monkeypatch):
+    from app.routers.phygital_agent import routing_config
+    monkeypatch.setenv("PHYGITAL_MONITOR_PHONE", "5500000000")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE", "525500000000")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE", "5600000000")
+    config = routing_config()
+    assert config["configured"]
+    assert config["self_monitor"]
+    assert config["alert_route"] == "admin_dashboard"
+    assert config["test_transport"] == "disabled"
+    assert "5500000000" not in str(config)
+
+def test_reject_same_test_and_bot(monkeypatch):
+    from app.routers.phygital_agent import routing_config
+    for key in ("PHYGITAL_MONITOR_PHONE", "PHYGITAL_BOT_PHONE", "PHYGITAL_TEST_PHONE"):
+        monkeypatch.setenv(key, "5500000000")
+    assert not routing_config()["configured"]

@@ -66,6 +66,12 @@ async function tick(){
 }
 const timer=setInterval(()=>{if(stopping){clearInterval(timer);return}tick()},3000);
 client.on('loading_screen',()=>{diagnostic='loading'});
-client.initialize().catch(()=>{connection='error';diagnostic='initialization_failed';console.error('[wa] initialization failed');tick()});
+client.initialize().catch(err=>{
+ connection='error';
+ diagnostic='initialization_failed';
+ console.error('[wa] Error de inicializacion:',err?.name);
+ console.error('[wa] Detalle:',String(err?.message||'').slice(0,500));
+ tick();
+});
 process.on('unhandledRejection',()=>{connection='error';diagnostic='unexpected_rejection';console.error('[wa] unexpected rejection');tick()});
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{stopping=true;clearInterval(timer);await client.destroy().catch(()=>{});process.exit(0)});

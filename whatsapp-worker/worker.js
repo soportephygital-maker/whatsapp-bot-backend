@@ -197,12 +197,25 @@ client.on('message', async m => {
 
  try {
 
-  const c = await m.getContact();
-  const sender = phone(c.number);
+  const from = String(m.from || '');
+  let sender = '';
+  const direct = /^(\d+)@(?:c\.us|s\.whatsapp\.net)$/.exec(from);
+  if (direct) {
+   sender = phone(direct[1]);
+  } else if (/^\d+@lid$/.test(from)) {
+   const rows = await client.getContactLidAndPhone([from]);
+   const mapping = rows.find(row => row.lid === from);
+   const pn = /^(\d+)@(?:c\.us|s\.whatsapp\.net)$/.exec(mapping?.pn || '');
+   if (pn) sender = phone(pn[1]);
+  }
+  if (!sender) {
+   console.log('[wa] Identidad telefonica no verificada');
+   return;
+  }
 
   console.log(
    '[wa] Tipo de remitente:',
-   c.id?.server || 'desconocido'
+   from.endsWith('@lid') ? 'lid' : 'phone'
   );
 
   console.log(

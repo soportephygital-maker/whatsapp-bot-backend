@@ -14,7 +14,19 @@ async function api(route,body){
  if(!r.ok)throw Error('Servidor HTTP '+r.status);
  return r.json();
 }
-function phone(x){let p=String(x||'').replace(/[^0-9]/g,'');return p.length===10?'52'+p:p}
+function phone(x){
+ let p=String(x||'').replace(/[^0-9]/g,'');
+
+ if(/^521\d{10}$/.test(p)){
+  p='52'+p.slice(3);
+ }
+
+ if(p.length===10){
+  p='52'+p;
+ }
+
+ return p;
+}
 client.on('qr',async value=>{try{qr=await QRCode.toDataURL(value);connection='qr';diagnostic='qr_generated';console.log('[wa] QR generated');await tick()}catch(_){connection='error';diagnostic='qr_encoding_failed'}});
 client.on('ready',()=>{
  const wid=client.info?.wid;

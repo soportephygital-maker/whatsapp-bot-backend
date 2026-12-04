@@ -17,7 +17,9 @@ from ..database import SessionLocal
 from ..models import Contact, GlobalSetting
 from io import BytesIO
 from zipfile import ZipFile
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from fastapi.responses import Response
 
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
@@ -178,6 +180,34 @@ def status(_=Depends(require_super_admin)):
 def directory(_=Depends(require_super_admin)):
     _require_enabled()
     return {"contacts": _directory()}
+
+@router.get("/directory/template")
+def directory_template(_=Depends(require_super_admin)):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Directorio"
+    ws.append(["Número", "Tienda", "Puesto", "Nombre", "Notas"])
+    for cell in ws[1]:
+        cell.fill = PatternFill("solid", fgColor="176C50")
+        cell.font = Font(bold=True, color="FFFFFF")
+    for col, width in zip("ABCDE", (21, 32, 28, 34, 60)):
+        ws.column_dimensions[col].width = width
+    for row in range(2, 102):
+        ws.cell(row, 1).number_format = "@"
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = "A1:E101"
+    guide = wb.create_sheet("Instrucciones")
+    guide.append(["Directorio de contactos Phygital"])
+    guide.append(["Número: 10 dígitos mexicanos o +52 seguido de 10 dígitos; como texto."])
+    guide.append(["Tienda, Puesto y Nombre: obligatorios. Notas: opcionales."])
+    guide.append(["Una fila por número. Sin fórmulas. Máximo 2000 contactos y 2 MB."])
+    guide.append(["Importar no autoriza envíos. Habilitar individualmente con consentimiento."])
+    guide.column_dimensions["A"].width = 100
+    payload = BytesIO()
+    wb.save(payload)
+    wb.close()
+    return Response(payload.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Directorio_Phygital.xlsx"', "Cache-Control":"no-store"})
 
 @router.post("/directory/import")
 async def import_directory(file: UploadFile = File(...), _=Depends(require_super_admin)):

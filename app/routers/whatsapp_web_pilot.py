@@ -17,7 +17,7 @@ from ..services import whatsapp_central
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
 _state = {"key": "", "expires": 0, "heartbeat": 0, "connection": "offline",
-          "qr": "", "qr_at": 0, "recipient": "", "bot": ""}
+          "diagnostic": "", "qr": "", "qr_at": 0, "recipient": "", "bot": ""}
 _messages = deque(maxlen=200)
 _jobs = {}
 _seen = deque(maxlen=1000)
@@ -50,8 +50,10 @@ def _active():
 
 def _snapshot():
     active = _active()
+    exited = whatsapp_central.exit_code()
     return {"enabled": _configured(), "connected": active and _state["connection"] == "ready",
-            "connection": _state["connection"] if active else "offline",
+            "connection": "error" if exited is not None else (_state["connection"] if active else "offline"),
+            "diagnostic": ("worker_exited" if exited is not None else _state["diagnostic"]), "exit_code": exited,
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
             "recipient": _state["recipient"], "messages": list(_messages),
             "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
@@ -60,6 +62,7 @@ class WorkerStatus(BaseModel):
     connection: str
     qr: str = Field(default="", max_length=100000)
     account: str = Field(default="", max_length=32)
+    diagnostic: str = Field(default="", max_length=64)
 
 class Inbound(BaseModel):
     provider_id: str = Field(min_length=1, max_length=300)
@@ -90,7 +93,7 @@ def start(_=Depends(require_super_admin)):
         if not whatsapp_central.available():
             raise HTTPException(503, "Runtime de WhatsApp no instalado en Render")
         _state.update(key=secrets.token_urlsafe(32), expires=time.time()+365*24*3600,
-                      heartbeat=0, connection="offline", qr="", qr_at=0,
+                      heartbeat=0, connection="offline", diagnostic="starting", qr="", qr_at=0,
                       recipient=_phone(os.getenv("PHYGITAL_TEST_PHONE")),
                       bot=_phone(os.getenv("PHYGITAL_BOT_PHONE")))
         _jobs.clear(); _messages.clear(); _seen.clear()
@@ -119,7 +122,7 @@ def worker_status(data: WorkerStatus, _=Depends(_worker)):
         if data.connection == "ready" and _phone(data.account) != _state["bot"]:
             _state.update(connection="error", qr="", heartbeat=time.time())
             raise HTTPException(403, "Cuenta vinculada distinta del número de bot configurado")
-        _state.update(heartbeat=time.time(), connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
+        _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
         return {"recipient": _state["recipient"], "bot": _state["bot"]}
 
 @router.post("/worker/inbound")

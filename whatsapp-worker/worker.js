@@ -6,7 +6,7 @@ const os=require('os');
 const base=(process.env.PHYGITAL_SERVER||'https://whatsapp-bot-backend-142e.onrender.com').replace(/\/$/,'');
 const key=process.env.PHYGITAL_WORKER_KEY;
 if(!key||!(base.startsWith('https://')||(process.env.PHYGITAL_CENTRAL_WORKER==='1'&&/^http:\/\/127\.0\.0\.1:\d+$/.test(base))))throw Error('Configura PHYGITAL_WORKER_KEY y servidor HTTPS');
-let connection='initializing',qr='',account='',recipient='',busy=false,stopping=false;
+let connection='initializing',qr='',account='',recipient='',busy=false,stopping=false,diagnostic='starting';
 const client=new Client({authStrategy:new LocalAuth({dataPath:path.join(os.homedir(),'.phygital-wa-pilot')}),puppeteer:{headless:true,args:process.env.PHYGITAL_CENTRAL_WORKER==='1'?['--no-sandbox','--disable-dev-shm-usage']:[]},takeoverOnConflict:false});
 async function api(route,body){
  const r=await fetch(base+'/api/whatsapp-web/pilot/worker/'+route,{method:'POST',redirect:'error',headers:{'X-Phygital-Worker':key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
@@ -15,10 +15,10 @@ async function api(route,body){
  return r.json();
 }
 function phone(x){let p=String(x||'').replace(/[^0-9]/g,'');return p.length===10?'52'+p:p}
-client.on('qr',async value=>{try{qr=await QRCode.toDataURL(value);connection='qr'}catch(_){connection='error'}});
-client.on('ready',()=>{account=phone(client.info?.wid?.user);qr='';connection='ready'});
-client.on('auth_failure',()=>{qr='';connection='error'});
-client.on('disconnected',()=>{qr='';connection='offline'});
+client.on('qr',async value=>{try{qr=await QRCode.toDataURL(value);connection='qr';diagnostic='qr_generated';console.log('[wa] QR generated');await tick()}catch(_){connection='error';diagnostic='qr_encoding_failed'}});
+client.on('ready',()=>{account=phone(client.info?.wid?.user);qr='';connection='ready';diagnostic='ready'});
+client.on('auth_failure',()=>{qr='';connection='error';diagnostic='auth_failed'});
+client.on('disconnected',()=>{qr='';connection='offline';diagnostic='disconnected'});
 client.on('message',async m=>{
  if(stopping||connection!=='ready'||!recipient||m.fromMe||m.from.endsWith('@g.us')||m.isStatus||m.hasMedia||!m.body)return;
  try{const c=await m.getContact();const sender=phone(c.number);if(sender!==recipient)return;
@@ -27,7 +27,7 @@ client.on('message',async m=>{
 async function tick(){
  if(busy||stopping)return;busy=true;
  try{
-  const state=await api('status',{connection,qr,account});recipient=phone(state.recipient);
+  const state=await api('status',{connection,qr,account,diagnostic});recipient=phone(state.recipient);
   if(connection!=='ready')return;
   const {job}=await api('poll',{});
   if(!job)return;
@@ -43,5 +43,7 @@ async function tick(){
  }catch(_){console.error('Revisa conexión y autorización del piloto')}finally{busy=false}
 }
 const timer=setInterval(()=>{if(stopping){clearInterval(timer);return}tick()},3000);
-client.initialize().catch(()=>{connection='error'});
+client.on('loading_screen',()=>{diagnostic='loading'});
+client.initialize().catch(()=>{connection='error';diagnostic='initialization_failed';console.error('[wa] initialization failed');tick()});
+process.on('unhandledRejection',()=>{connection='error';diagnostic='unexpected_rejection';console.error('[wa] unexpected rejection');tick()});
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{stopping=true;clearInterval(timer);await client.destroy().catch(()=>{});process.exit(0)});

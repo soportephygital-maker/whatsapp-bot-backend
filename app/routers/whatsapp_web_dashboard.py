@@ -41,7 +41,17 @@ JS = r"""
   const exit=el('button','Cerrar');exit.onclick=close;
   const header=el('div');header.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap';header.append(heading,exit);
   const connection=el('section');connection.style.cssText='border:1px solid #d3ded8;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0';
-  connection.append(el('h3','Vinculación y estado'),status,instructions,manual,start,stop,qr);
+  const approval=el('section');approval.hidden=true;approval.style.cssText='border:1px solid #b3c8bd;border-radius:10px;padding:12px';
+  const detected=el('p'), confirmNumber=el('input'), confirmLink=el('button','Autorizar cuenta vinculada'), approvalFeedback=el('p');
+  confirmNumber.type='tel';confirmNumber.placeholder='Escribe el número de tu perfil de WhatsApp Business';confirmNumber.maxLength=32;confirmNumber.setAttribute('aria-label','Confirmar número de cuenta');
+  let approvalId='',candidate='',approving=false,viewAccount='';
+  approval.append(el('h3','Confirmación exclusiva del administrador'),detected,el('p','Verifica el número en el perfil de WhatsApp Business de la empresa. Escribe ese número para autorizar la cuenta; no se enviarán mensajes antes de la confirmación.'),confirmNumber,confirmLink,approvalFeedback);
+  confirmLink.onclick=async()=>{
+   if(approving||!approvalId||!confirmNumber.value.trim())return;
+   approving=true;confirmLink.disabled=true;
+   try{await api('pilot/approve-link','POST',{account:confirmNumber.value.trim(),approval_id:approvalId});approvalFeedback.textContent='Cuenta autorizada. Validando conexión...';confirmNumber.value='';await refresh()}catch(e){approvalFeedback.textContent=e.message}finally{approving=false;confirmLink.disabled=false}
+  };
+  connection.append(el('h3','Vinculación y estado'),status,instructions,manual,start,stop,qr,approval);
   const chat=el('section');chat.style.cssText='display:flex;flex-direction:column;gap:10px;min-width:0';
   input.style.cssText='width:100%;box-sizing:border-box;min-height:64px;resize:vertical;border:1px solid #aaa;border-radius:8px;padding:10px';
   send.style.cssText='background:#176c50;color:white;border:0;border-radius:8px;padding:12px';
@@ -219,17 +229,17 @@ JS = r"""
   const right=el('div');right.append(editor,form,chat);
   layout.append(list,right);container.append(header,layout,settings);
   settings.open=true;
-  send.onclick=async()=>{if(sending||!canSend()||!input.value.trim())return;const target=activeRecipient,text=input.value;sending=true;send.disabled=true;newChat.disabled=true;updateList();try{await api('pilot/send','POST',{text,recipient:target});if(activeRecipient===target&&input.value===text)input.value='';await refresh()}catch(e){status.textContent=e.message;settings.open=true}finally{sending=false;send.disabled=!canSend();newChat.disabled=!connected;updateList()}};
+  send.onclick=async()=>{if(sending||!canSend()||!input.value.trim())return;const target=activeRecipient,text=input.value,accountAtSend=viewAccount;sending=true;send.disabled=true;newChat.disabled=true;updateList();try{await api('pilot/send','POST',{text,recipient:target,account:accountAtSend});if(activeRecipient===target&&input.value===text)input.value='';await refresh()}catch(e){status.textContent=e.message;settings.open=true}finally{sending=false;send.disabled=!canSend();newChat.disabled=!connected;updateList()}};
   let lastTranscript='';
   document.body.append(container);
   function resetHistory(){historyRows=[];historyFor='';nextBefore=null;lastTranscript='';older.hidden=true}
   function showHistoryError(e){if(panel===container)status.textContent='Historial: '+e.message}
   async function loadHistory(before=0){
    if(historyLoading||!activeRecipient||panel!==container)return;
-   const target=activeRecipient;historyLoading=true;older.disabled=true;
+   const target=activeRecipient,accountAtRequest=viewAccount;historyLoading=true;older.disabled=true;
    try{
     const d=await api('pilot/history?recipient='+encodeURIComponent(target)+'&before='+before);
-    if(panel!==container||target!==activeRecipient)return;
+    if(panel!==container||target!==activeRecipient||accountAtRequest!==viewAccount||d.account!==viewAccount)return;
     const rows=d.messages||[];
     if(historyFor!==target){historyRows=[];historyFor=target}
     const byCursor=new Map(historyRows.map(m=>[m.cursor,m]));
@@ -266,13 +276,16 @@ JS = r"""
    if(refreshing||panel!==container)return;
    refreshing=true;
    try{const d=await api('pilot/status');if(panel!==container)return;
-    status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Prueba: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+d.diagnostic:'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
+    status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',approval_pending:'Esperando autorización del administrador',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Prueba: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+d.diagnostic:'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
+    const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';resetHistory()}
+    const nextApproval=d.approval_id||'';if(approvalId!==nextApproval){approvalId=nextApproval;confirmNumber.value='';approvalFeedback.textContent=''}
+    candidate=d.pending_account||'';approval.hidden=!approvalId||!candidate;detected.textContent='Cuenta detectada: +'+candidate;confirmLink.disabled=approving||!approvalId;if(!approval.hidden)settings.open=true;
     start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];
     if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
-    updateList();renderChat();if(activeRecipient)await loadHistory();heading.textContent='WhatsApp Business — '+(connected?'Conectado':'Phygital 8.5');if(d.qr||d.connection==='error')settings.open=true;
+    updateList();renderChat();if(activeRecipient)await loadHistory();heading.textContent='WhatsApp Business — '+(connected?'Conectado':'Phygital 8.5');if(d.qr||d.connection==='error'||d.connection==='approval_pending')settings.open=true;
     qr.style.cssText='width:240px;max-width:100%;align-self:center;background:white;padding:8px';qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');
-   }catch(e){connected=false;status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;settings.open=true}finally{refreshing=false}
+   }catch(e){connected=false;status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;approval.hidden=true;approvalId='';settings.open=true}finally{refreshing=false}
   }
   await refresh();if(panel===container)timer=setInterval(refresh,3000);
  }

@@ -19,12 +19,13 @@ app.add_middleware(
     allow_headers=['*'],
 )
 app.include_router(auth.router)
-from .routers import phygital_agent
+from .routers import phygital_agent, whatsapp_web_dashboard
+app.include_router(whatsapp_web_dashboard.router)
 app.include_router(phygital_agent.router)
 app.include_router(phygital_agent.ui_router)
 _agent_original_html = dashboard_email_milestone_patch._html
 def _agent_html():
-    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script></body>')
+    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js" defer></script></body>')
 dashboard_email_milestone_patch._html = _agent_html
 app.include_router(super_admin.router)
 app.include_router(super_admin_email_pause.router)

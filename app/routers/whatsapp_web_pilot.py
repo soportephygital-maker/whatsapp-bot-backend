@@ -1,0 +1,839 @@
+"""Opt-in, individual-contact pilot for the linked-device transport.
+No production conversation mutations, automatic responses or silent retries.
+Session keys and QR remain ephemeral; messages are stored separately by account.
+"""
+import os
+import re
+import time
+import secrets
+import hmac
+import threading
+import logging
+from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
+from pydantic import BaseModel, Field
+from .super_admin import require_super_admin
+from ..services import whatsapp_central
+from ..database import SessionLocal
+from ..models import Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert
+from datetime import datetime
+from io import BytesIO
+from zipfile import ZipFile
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from fastapi.responses import Response
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+
+router = APIRouter(prefix="/api/whatsapp-web/pilot")
+_lock = threading.RLock()
+_state = {"key": "", "expires": 0, "heartbeat": 0, "connection": "offline",
+          "diagnostic": "", "qr": "", "qr_at": 0, "recipient": "", "bot": "", "pending_account": "", "approval_id": ""}
+_jobs = {}
+_enrolled = {}  # Explicitly opted-in contacts for this pilot session only.
+MAX_CONTACTS = 20
+
+def _phone(value):
+    value = re.sub(r"[^0-9]", "", value or "")
+    if re.fullmatch(r"521[0-9]{10}", value):
+        value = "52" + value[3:]
+    return "52" + value if len(value) == 10 else value
+
+DIRECTORY_KEY = "whatsapp_pilot_directory_v1"
+DIRECTORY_HEADERS = ("numero", "tienda", "puesto", "nombre", "notas")
+MAX_DIRECTORY = 2000
+
+def _directory(include_inactive=False):
+    with SessionLocal() as db:
+        rows = db.query(Contact).order_by(Contact.id).all()
+        bot = _account()
+        contacts = {_phone(c.phone): {"id": c.id, "phone": _phone(c.phone), "name": c.display_name or "Contacto",
+                    "store": "", "position": "", "notes": "", "company": "", "active": bool(c.is_active)} for c in rows
+                    if re.fullmatch(r"52[0-9]{10}", _phone(c.phone)) and _phone(c.phone) != bot}
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        for row in ((setting.value or {}).get("contacts", []) if setting else []):
+            number = row["phone"]
+            if number == bot:
+                continue
+            previous = contacts.get(number)
+            contacts[number] = {**row, "id": previous["id"] if previous else -int(number),
+                                "company": row.get("company", ""),
+                                "active": bool(row.get("active", True)) and (previous is None or previous["active"])}
+        excluded = set((setting.value or {}).get("excluded", [])) if setting else set()
+        return sorted((c for c in contacts.values() if c["phone"] not in excluded and (include_inactive or c["active"])), key=lambda row: (row["name"].casefold(), row["phone"]))
+
+def _parse_directory(payload):
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            if len(archive.infolist()) > 200 or sum(i.file_size for i in archive.infolist()) > 15_000_000:
+                raise ValueError("Archivo demasiado grande")
+        wb = load_workbook(BytesIO(payload), read_only=True, data_only=False, keep_links=False)
+        try:
+            ws = wb["Directorio"] if "Directorio" in wb.sheetnames else wb.active
+            rows = ws.iter_rows(max_col=6, values_only=False)
+            header = next(rows, ())
+            normalized = tuple(str(c.value or "").strip().lower().replace("ú", "u") for c in header)
+            if normalized[:5] != DIRECTORY_HEADERS or normalized[5:] not in (("",), ("empresa",)):
+                raise ValueError("Encabezados requeridos: Número, Tienda, Puesto, Nombre, Notas")
+            result = {}
+            bot = _account()
+            for line, cells in enumerate(rows, 2):
+                if line > MAX_DIRECTORY + 1:
+                    raise ValueError("Máximo 2000 filas por archivo")
+                if not any(c.value is not None for c in cells):
+                    continue
+                if any(c.data_type == "f" for c in cells):
+                    raise ValueError(f"Fila {line}: no se admiten fórmulas")
+                number, store, position, name, notes, company = [str(c.value if c.value is not None else "").strip() for c in cells]
+                if not re.fullmatch(r"[+0-9 ()-]+", number):
+                    raise ValueError(f"Fila {line}: número inválido")
+                number = _phone(number)
+                if not re.fullmatch(r"52[0-9]{10}", number) or number == bot:
+                    raise ValueError(f"Fila {line}: número mexicano inválido o cuenta propia")
+                if number in result:
+                    raise ValueError(f"Fila {line}: número duplicado")
+                if not all((store, position, name)):
+                    raise ValueError(f"Fila {line}: tienda, puesto y nombre son obligatorios")
+                if any(len(x) > n for x,n in [(store,160),(position,160),(name,160),(notes,1000),(company,160)]):
+                    raise ValueError(f"Fila {line}: campo demasiado largo")
+                result[number] = {"phone":number,"store":store,"position":position,"name":name,"notes":notes}
+                if company:
+                    result[number]["company"] = company
+            if not result:
+                raise ValueError("El archivo no contiene contactos")
+            return list(result.values())
+        finally:
+            wb.close()
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("No se pudo leer un archivo .xlsx válido") from None
+
+def _authorized_contacts():
+    if not _state["bot"] or _state["connection"] != "ready":
+        return {}
+    contacts = {}
+    target = _state["recipient"]
+    if target and target != _state["bot"]:
+        contacts[target] = {"phone": target, "name": "Contacto de prueba"}
+    if _enrolled:
+        for row in _directory():
+            if _enrolled.get(row["phone"]) == row["id"] and row["phone"] != _state["bot"]:
+                contacts[row["phone"]] = row
+    return contacts
+
+def _account():
+    # Last approved account is a history namespace, not a worker credential.
+    with SessionLocal() as db:
+        row = db.get(WhatsAppPilotAccount, 1)
+        return row.phone if row else _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+
+def _remember_account(number):
+    with SessionLocal() as db:
+        row = db.get(WhatsAppPilotAccount, 1)
+        if row is None:
+            row = WhatsAppPilotAccount(id=1, phone=number)
+            db.add(row)
+        row.phone = number
+        row.approved_at = datetime.utcnow()
+        db.commit()
+
+ALERT_KEY = "whatsapp_pilot_alert_config_v1"
+ALERT_INTERVAL = 300
+ALERT_CODES = {
+    "worker_exit": "El puente de WhatsApp se cerró inesperadamente.",
+    "heartbeat_lost": "Se perdió la comunicación con el puente de WhatsApp.",
+    "connection_error": "El puente de WhatsApp reportó un error de conexión.",
+    "send_failed": "Un mensaje de WhatsApp no pudo confirmarse.",
+}
+_alert_thread = None
+_alert_stop = threading.Event()
+
+def _alert_config(db):
+    setting = db.get(GlobalSetting, ALERT_KEY)
+    return setting, dict(setting.value or {}) if setting else {}
+
+def _alert_enabled(config, account, target):
+    return bool(config.get("enabled") and config.get("account") == account
+                and config.get("recipient") == target and target and target != account)
+
+def _record_alert(db, account, target, code, now):
+    previous = db.query(WhatsAppPilotAlert).filter_by(account=account, recipient=target, code=code).order_by(
+                WhatsAppPilotAlert.id.desc()).first()
+    if previous and (previous.status == "pending" or now-previous.created_at < ALERT_INTERVAL):
+        return
+    db.add(WhatsAppPilotAlert(account=account, recipient=target, code=code, status="pending", created_at=now))
+
+def _monitor_alerts():
+    if not _configured():
+        return
+    with _lock:
+        now = time.time()
+        account = _account()
+        target = _phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        ready = bool(_active() and _state["connection"] == "ready" and _state["bot"] == account
+                     and whatsapp_central.running() and whatsapp_central.exit_code() is None)
+        with SessionLocal() as db:
+            setting, config = _alert_config(db)
+            if not _alert_enabled(config, account, target):
+                return
+            if ready:
+                if not config.get("expected") or config.get("fault"):
+                    config.update(expected=True, fault="")
+                    setting.value = config
+            elif config.get("expected"):
+                code = ("worker_exit" if whatsapp_central.exit_code() is not None else
+                        "connection_error" if _state["connection"] in ("error","offline") else
+                        "heartbeat_lost" if not _state["key"] or not _active() else "")
+                if code and not config.get("fault"):
+                    _record_alert(db, account, target, code, now)
+                    config["fault"] = code
+                    setting.value = config
+            db.commit()
+            # An outage is recorded even without a working channel. Send only after recovery.
+            if not ready or target not in _authorized_contacts() or len(_jobs) >= 100:
+                return
+            if now-float(config.get("last_dispatch",0)) < ALERT_INTERVAL:
+                return
+            event = db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target,status="pending").order_by(
+                        WhatsAppPilotAlert.id).first()
+            if not event:
+                return
+            job_id = secrets.token_hex(16)
+            stamp = datetime.utcfromtimestamp(event.created_at).strftime("%Y-%m-%d %H:%M UTC")
+            text = "[ALERTA PHYGITAL] " + ALERT_CODES[event.code] + " Detectado: " + stamp + ". Revisa el panel de WhatsApp en Phygital."
+            row = {"id":job_id,"direction":"outbound","recipient":target,"text":text,"status":"queued","at":now}
+            db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=target,text=text,status="queued",at=now))
+            event.status="queued"
+            event.job_key=job_id
+            config["last_dispatch"]=now
+            setting.value=config
+            db.commit()
+            _jobs[job_id]=row
+
+def start_alert_monitor():
+    global _alert_thread
+    if _alert_thread and _alert_thread.is_alive():
+        return
+    _alert_stop.clear()
+    def loop():
+        while not _alert_stop.wait(15):
+            try:
+                _monitor_alerts()
+            except Exception:
+                logging.getLogger(__name__).warning("WhatsApp alert monitor unavailable")
+    _alert_thread=threading.Thread(target=loop,name="whatsapp-pilot-alerts",daemon=True)
+    _alert_thread.start()
+
+def stop_alert_monitor():
+    _alert_stop.set()
+
+def _manual_stop_alerts():
+    with SessionLocal() as db:
+        setting, config = _alert_config(db)
+        if setting and config.get("expected"):
+            config.update(expected=False,fault="")
+            setting.value=config
+            db.commit()
+
+class AlertConfig(BaseModel):
+    enabled: bool
+
+@router.get("/alerts")
+def alert_status(_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock, SessionLocal() as db:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        _,config=_alert_config(db)
+        rows=db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target).order_by(
+            WhatsAppPilotAlert.id.desc()).limit(15).all()
+        return {"enabled":_alert_enabled(config,account,target),"recipient":target,
+                "events":[{"code":r.code,"description":ALERT_CODES.get(r.code,r.code),"status":r.status,"at":r.created_at} for r in rows]}
+
+@router.put("/alerts")
+def configure_alerts(data: AlertConfig, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock, SessionLocal() as db:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        if data.enabled and (not _active() or _state["connection"]!="ready" or _state["bot"]!=account
+                             or target not in _authorized_contacts()):
+            raise HTTPException(409,"Vincula y autoriza WhatsApp antes de activar las alertas")
+        setting, config=_alert_config(db)
+        if setting is None:
+            setting=GlobalSetting(key=ALERT_KEY)
+            db.add(setting)
+        if not data.enabled:
+            db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target,status="pending").update(
+                {"status":"cancelled"},synchronize_session=False)
+            for job_id,row in list(_jobs.items()):
+                if row["status"]=="queued" and db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=job_id).first():
+                    saved=db.query(WhatsAppPilotMessage).filter_by(account=account,direction="outbound",message_key=job_id).one()
+                    saved.status="unconfirmed"
+                    db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=job_id).update({"status":"cancelled"},synchronize_session=False)
+                    _jobs.pop(job_id,None)
+        setting.value={"enabled":data.enabled,"account":account,"recipient":target,"expected":data.enabled,
+                       "fault":"","last_dispatch":config.get("last_dispatch",0)}
+        db.commit()
+    return alert_status(None)
+
+
+def _message_dict(row):
+    return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
+            "recipient": row.recipient, "text": row.text, "status": row.status, "at": row.at}
+
+def _save_message(row):
+    with SessionLocal() as db:
+        db.add(WhatsAppPilotMessage(account=_account(), message_key=row["id"], direction=row["direction"],
+                   recipient=row["recipient"], text=row["text"], status=row["status"], at=row["at"]))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if row["direction"] == "inbound" and db.query(WhatsAppPilotMessage).filter_by(
+                    account=_account(), direction="inbound", message_key=row["id"]).first():
+                return False
+            raise
+    return True
+
+def _save_status(row, status):
+    account = _account()
+    with SessionLocal() as db:
+        saved = db.query(WhatsAppPilotMessage).filter_by(account=account, direction="outbound",
+                    message_key=row["id"]).one()
+        saved.status = status
+        alert=db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=row['id']).first()
+        if alert:
+            alert.status=status
+        elif status == 'unconfirmed':
+            _,config=_alert_config(db)
+            target=_phone(os.getenv('PHYGITAL_TEST_PHONE'))
+            if _alert_enabled(config,account,target):
+                _record_alert(db,account,target,'send_failed',time.time())
+        db.commit()
+    row["status"] = status
+
+def _interrupt_jobs():
+    account = _account()
+    # Never replay uncertain sends after a stop, crash or new deployment.
+    with SessionLocal() as db:
+        db.query(WhatsAppPilotMessage).filter(
+            WhatsAppPilotMessage.account == account,
+            WhatsAppPilotMessage.status.in_(("queued", "dispatching"))
+        ).update({"status":"unconfirmed"}, synchronize_session=False)
+        db.query(WhatsAppPilotAlert).filter(WhatsAppPilotAlert.account==account,WhatsAppPilotAlert.status.in_(("queued","dispatching"))).update({"status":"unconfirmed"},synchronize_session=False)
+        db.commit()
+    _jobs.clear()
+
+def _history_context():
+    with SessionLocal() as db:
+        newest = db.query(func.max(WhatsAppPilotMessage.id).label("latest_id")).filter_by(account=_account()).group_by(
+                    WhatsAppPilotMessage.recipient).subquery()
+        rows = db.query(WhatsAppPilotMessage).filter(WhatsAppPilotMessage.id.in_(db.query(newest.c.latest_id))).order_by(
+                    WhatsAppPilotMessage.id.desc()).all()
+        previews = [_message_dict(row) for row in rows]
+    allowed = _authorized_contacts()
+    contacts = {n:{**c,"can_send":True} for n,c in allowed.items()}
+    if previews:
+        directory = {c["phone"]:c for c in _directory()}
+        for row in previews:
+            number = row["recipient"]
+            if number not in contacts:
+                contacts[number] = {**directory.get(number, {"phone":number,"name":"Contacto archivado"}),"can_send":False}
+    return list(contacts.values()), previews
+
+@router.get("/history")
+def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
+    _require_enabled()
+    number = _phone(recipient)
+    if not re.fullmatch(r"[1-9][0-9]{9,14}", number) or before < 0:
+        raise HTTPException(422, "Consulta de historial inválida")
+    with SessionLocal() as db:
+        account = _account()
+        query = db.query(WhatsAppPilotMessage).filter_by(account=account, recipient=number)
+        if before:
+            query = query.filter(WhatsAppPilotMessage.id < before)
+        rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
+        page = rows[:100]
+        return {"account": account, "revision": _history_revision(db,account), "messages":[_message_dict(row) for row in reversed(page)],
+                "next_before":page[-1].id if len(rows)>100 else None}
+
+def _configured():
+    target = _phone(os.getenv("PHYGITAL_TEST_PHONE"))
+    return (os.getenv("PHYGITAL_WEB_TEST_ENABLED") == "1"
+            and os.getenv("PHYGITAL_AGENT_ADMIN_SECURED") == "1"
+            and bool(re.fullmatch(r"52[0-9]{10}", target)))
+
+def _require_enabled():
+    if not _configured():
+        raise HTTPException(503, "Piloto deshabilitado: requiere seguridad administrativa y números de prueba privados.")
+
+def _worker(x_phygital_worker: str = Header(default="")):
+    _require_enabled()
+    with _lock:
+        if not _state["key"] or time.time() >= _state["expires"] or not hmac.compare_digest(x_phygital_worker, _state["key"]):
+            raise HTTPException(401, "Sesión de prueba inválida")
+
+def _active():
+    return bool(_state["key"] and time.time() < _state["expires"] and time.time()-_state["heartbeat"] < 30)
+
+def _snapshot():
+    active = _active()
+    exited = whatsapp_central.exit_code()
+    contacts, previews = _history_context()
+    return {"enabled": _configured(), "connected": active and exited is None and _state["connection"] == "ready",
+            "connection": "error" if exited is not None else (_state["connection"] if active else "offline"),
+            "diagnostic": ("worker_exited" if exited is not None else _state["diagnostic"]), "exit_code": exited,
+            "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
+            "recipient": _state["recipient"], "account": _account(), "pending_account": _state["pending_account"] if active and exited is None and _state["connection"] == "approval_pending" else "",
+            "approval_id": _state["approval_id"] if active and exited is None and _state["connection"] == "approval_pending" else "", "messages": previews, "contacts": contacts, "history_persistent": True,
+            "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
+
+class WorkerStatus(BaseModel):
+    connection: str
+    qr: str = Field(default="", max_length=100000)
+    account: str = Field(default="", max_length=32)
+    diagnostic: str = Field(default="", max_length=64)
+
+class LinkApproval(BaseModel):
+    account: str = Field(min_length=10, max_length=32)
+    approval_id: str = Field(min_length=1, max_length=64)
+
+class Inbound(BaseModel):
+    provider_id: str = Field(min_length=1, max_length=300)
+    sender: str = Field(max_length=32)
+    text: str = Field(min_length=1, max_length=5000)
+
+class Outbound(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    recipient: str = Field(default="", max_length=32)
+    account: str = Field(default="", max_length=32)
+
+class DirectoryContact(BaseModel):
+    phone: str = Field(min_length=10, max_length=32)
+    name: str = Field(min_length=1, max_length=160)
+    store: str = Field(min_length=1, max_length=160)
+    position: str = Field(min_length=1, max_length=160)
+    company: str = Field(default="", max_length=160)
+    notes: str = Field(default="", max_length=1000)
+
+class DeleteConfirmation(BaseModel):
+    confirmation: str = Field(max_length=32)
+
+class HistoryDeletion(DeleteConfirmation):
+    account: str = Field(min_length=10,max_length=32)
+    recipient: str = Field(default="",max_length=32)
+    cursor: int | None = Field(default=None,gt=0)
+
+def _confirm_delete(data):
+    if data.confirmation != "ELIMINAR":
+        raise HTTPException(422,"Escribe ELIMINAR para confirmar")
+
+def _history_revision(db, account):
+    setting=db.get(GlobalSetting,"wa_history_revision_"+account)
+    return (setting.value or {}).get("revision","") if setting else ""
+
+@router.post("/history/delete")
+def delete_history(data: HistoryDeletion, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        if data.account != account:
+            raise HTTPException(409,"La cuenta cambió; actualiza el panel")
+        if data.cursor is not None and not data.recipient:
+            raise HTTPException(422,"Selecciona la conversación del mensaje")
+        number=_phone(data.recipient)
+        if data.recipient and not re.fullmatch(r"[1-9][0-9]{9,14}",number):
+            raise HTTPException(422,"Número inválido")
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotMessage).filter_by(account=account)
+            if number:
+                query=query.filter_by(recipient=number)
+            if data.cursor is not None:
+                query=query.filter_by(id=data.cursor)
+            if query.filter(WhatsAppPilotMessage.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay mensajes pendientes; espera a que terminen antes de eliminar")
+            deleted=query.delete(synchronize_session=False)
+            key="wa_history_revision_"+account
+            setting=db.get(GlobalSetting,key)
+            if setting is None:
+                setting=GlobalSetting(key=key)
+                db.add(setting)
+            setting.value={"revision":secrets.token_hex(16)}
+            db.commit()
+            return {"deleted":deleted,"revision":setting.value["revision"]}
+
+@router.post("/alerts/delete-history")
+def delete_alert_history(data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target)
+            if query.filter(WhatsAppPilotAlert.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay alertas en envío; inténtalo después")
+            deleted=query.delete(synchronize_session=False)
+            db.commit()
+            return {"deleted":deleted}
+
+class DirectoryActive(BaseModel):
+    active: bool
+
+class Enroll(BaseModel):
+    contact_id: int
+    consent_confirmed: bool = False
+
+class Result(BaseModel):
+    job_id: str
+    accepted: bool
+    provider_id: str = Field(default="", max_length=300)
+
+@router.get("/status")
+def status(_=Depends(require_super_admin)):
+    with _lock:
+        if not _configured():
+            return {"enabled": False, "connected": False, "connection": "disabled", "qr": "", "messages": [], "pilot_only": True, "runtime_available": whatsapp_central.available(), "server_worker": whatsapp_central.running()}
+        return _snapshot()
+
+@router.get("/directory")
+def directory(_=Depends(require_super_admin)):
+    _require_enabled()
+    return {"contacts": _directory()}
+
+def _write_directory_row(row):
+    with SessionLocal() as db:
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        existing = {r["phone"]:r for r in ((setting.value or {}).get("contacts", []) if setting else [])}
+        existing[row["phone"]] = row
+        if len(existing) > MAX_DIRECTORY:
+            raise HTTPException(422, "Máximo 2000 contactos administrados")
+        if setting is None:
+            setting = GlobalSetting(key=DIRECTORY_KEY)
+            db.add(setting)
+        setting.value = {**(setting.value or {}), "contacts":list(existing.values()), "excluded":[n for n in (setting.value or {}).get("excluded",[]) if n != row["phone"]]}
+        db.commit()
+
+def _manual_contact(data):
+    if not re.fullmatch(r"[+0-9 ()-]+", data.phone):
+        raise HTTPException(422, "Número inválido")
+    number = _phone(data.phone)
+    if not re.fullmatch(r"52[0-9]{10}", number) or number == _account():
+        raise HTTPException(422, "Número mexicano inválido o cuenta propia")
+    row = {key: value.strip() for key, value in data.model_dump().items()}
+    row["phone"] = number
+    if not all(row[key] for key in ("name", "store", "position")):
+        raise HTTPException(422, "Nombre, tienda y puesto son obligatorios")
+    return row
+
+@router.get("/directory/manage")
+def directory_manage(_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        return {"contacts": _directory(include_inactive=True), "protected_phone": _phone(os.getenv("PHYGITAL_TEST_PHONE"))}
+
+@router.post("/directory/contact")
+def create_directory_contact(data: DirectoryContact, _=Depends(require_super_admin)):
+    _require_enabled()
+    row = _manual_contact(data)
+    with _lock:
+        if any(c["phone"] == row["phone"] for c in _directory(include_inactive=True)):
+            raise HTTPException(409, "El número ya existe; utiliza Editar contacto")
+        _write_directory_row({**row, "active":True})
+        contact = next(c for c in _directory() if c["phone"] == row["phone"])
+        return {"contact":contact}
+
+@router.put("/directory/contact/{number}")
+def edit_directory_contact(number: str, data: DirectoryContact, _=Depends(require_super_admin)):
+    _require_enabled()
+    row = _manual_contact(data)
+    if number != row["phone"]:
+        raise HTTPException(422, "El número identifica el historial; registra otro contacto para cambiarlo")
+    with _lock:
+        current = next((c for c in _directory(include_inactive=True) if c["phone"] == number), None)
+        if not current:
+            raise HTTPException(404, "Contacto no encontrado")
+        _write_directory_row({**row, "active":current["active"]})
+        return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.put("/directory/contact/{number}/active")
+def set_directory_contact_active(number: str, data: DirectoryActive, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        current = next((c for c in _directory(include_inactive=True) if c["phone"] == number), None)
+        if not current:
+            raise HTTPException(404, "Contacto no encontrado")
+        if number == _phone(os.getenv("PHYGITAL_TEST_PHONE")):
+            raise HTTPException(409, "El contacto de prueba configurado no se modifica desde este control")
+        row = {key:current.get(key, "") for key in ("phone","name","store","position","company","notes")}
+        _write_directory_row({**row,"active":data.active})
+        _enrolled.pop(number,None)
+        return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.post("/directory/contact/{number}/delete")
+def delete_directory_contact(number: str, data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        if number == _phone(os.getenv("PHYGITAL_TEST_PHONE")):
+            raise HTTPException(409,"El número de prueba está reservado por la configuración del sistema")
+        current=next((c for c in _directory(include_inactive=True) if c["phone"]==number),None)
+        if not current:
+            raise HTTPException(404,"Contacto no encontrado")
+        if any(row["recipient"]==number for row in _jobs.values()):
+            raise HTTPException(409,"Hay envíos pendientes para este contacto")
+        with SessionLocal() as db:
+            setting=db.get(GlobalSetting,DIRECTORY_KEY)
+            if setting is None:
+                setting=GlobalSetting(key=DIRECTORY_KEY)
+                db.add(setting)
+            value=dict(setting.value or {})
+            value["contacts"]=[r for r in value.get("contacts",[]) if r["phone"]!=number]
+            # A synced contact belongs to the shared core directory; remove it from
+            # this workspace without deleting records used by other modules.
+            if current["id"]>0:
+                value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
+            setting.value=value
+            db.commit()
+        _enrolled.pop(number,None)
+        return {"deleted":True,"history_preserved":True}
+
+@router.get("/directory/export")
+def directory_export(_=Depends(require_super_admin)):
+    _require_enabled()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Directorio"
+    ws.append(["Número", "Tienda", "Puesto", "Nombre", "Notas", "Empresa"])
+    with _lock:
+        rows = _directory()
+    for row in rows:
+        ws.append([str(row.get(k,"")) for k in ("phone","store","position","name","notes","company")])
+        for cell in ws[ws.max_row]:
+            cell.data_type = "s"
+        ws.cell(ws.max_row,1).number_format = "@"
+    for cell in ws[1]:
+        cell.fill = PatternFill("solid", fgColor="176C50")
+        cell.font = Font(bold=True,color="FFFFFF")
+    for col,width in zip("ABCDEF",(21,32,28,34,60,32)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    guide = wb.create_sheet("Instrucciones")
+    guide.append(["Exportación de contactos activos. Completa tienda y puesto si faltan antes de importar."])
+    guide.column_dimensions["A"].width = 100
+    payload = BytesIO()
+    wb.save(payload)
+    wb.close()
+    return Response(payload.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Directorio_Phygital_Actual.xlsx"', "Cache-Control":"no-store"})
+
+@router.get("/directory/template")
+def directory_template(_=Depends(require_super_admin)):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Directorio"
+    ws.append(["Número", "Tienda", "Puesto", "Nombre", "Notas"])
+    for cell in ws[1]:
+        cell.fill = PatternFill("solid", fgColor="176C50")
+        cell.font = Font(bold=True, color="FFFFFF")
+    for col, width in zip("ABCDE", (21, 32, 28, 34, 60)):
+        ws.column_dimensions[col].width = width
+    for row in range(2, 102):
+        ws.cell(row, 1).number_format = "@"
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = "A1:E101"
+    guide = wb.create_sheet("Instrucciones")
+    guide.append(["Directorio de contactos Phygital"])
+    guide.append(["Número: 10 dígitos mexicanos o +52 seguido de 10 dígitos; como texto."])
+    guide.append(["Tienda, Puesto y Nombre: obligatorios. Notas: opcionales."])
+    guide.append(["Una fila por número. Sin fórmulas. Máximo 2000 contactos y 2 MB."])
+    guide.append(["Importar no autoriza envíos. Habilitar individualmente con consentimiento."])
+    guide.column_dimensions["A"].width = 100
+    payload = BytesIO()
+    wb.save(payload)
+    wb.close()
+    return Response(payload.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Directorio_Phygital.xlsx"', "Cache-Control":"no-store"})
+
+@router.post("/directory/import")
+async def import_directory(file: UploadFile = File(...), _=Depends(require_super_admin)):
+    _require_enabled()
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "Selecciona un archivo .xlsx")
+    payload = await file.read(2_000_001)
+    if len(payload) > 2_000_000:
+        raise HTTPException(413, "Máximo 2 MB")
+    try:
+        rows = _parse_directory(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    with _lock, SessionLocal() as db:
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        existing = {r["phone"]:r for r in ((setting.value or {}).get("contacts", []) if setting else [])}
+        for row in rows:
+            previous = existing.get(row["phone"], {})
+            existing[row["phone"]] = {**previous, **row, "active": previous.get("active", True)}
+        if len(existing) > MAX_DIRECTORY:
+            raise HTTPException(422, "Máximo 2000 contactos en el directorio importado")
+        if setting is None:
+            setting = GlobalSetting(key=DIRECTORY_KEY)
+            db.add(setting)
+        setting.value = {"contacts":list(existing.values())}
+        db.commit()
+    return {"imported":len(rows), "total":len(existing), "authorized_for_send":False}
+
+@router.post("/enroll")
+def enroll(data: Enroll, _=Depends(require_super_admin)):
+    _require_enabled()
+    if not data.consent_confirmed:
+        raise HTTPException(422, "Confirma que el contacto aceptó participar en la prueba")
+    with _lock:
+        if not _active() or _state["connection"] != "ready":
+            raise HTTPException(409, "Worker no conectado")
+        row = next((r for r in _directory() if r["id"] == data.contact_id), None)
+        if not row or row["phone"] == _state["bot"]:
+            raise HTTPException(403, "Contacto no autorizado")
+        if row["phone"] not in _enrolled and len(_enrolled) >= MAX_CONTACTS:
+            raise HTTPException(429, "Límite de contactos de prueba alcanzado")
+        _enrolled[row["phone"]] = row["id"]
+        return {"contact": row}
+
+@router.post("/start")
+def start(_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        if whatsapp_central.running():
+            return {"started": True, "already_running": True}
+        if not whatsapp_central.available():
+            raise HTTPException(503, "Runtime de WhatsApp no instalado en Render")
+        _state.update(key=secrets.token_urlsafe(32), expires=time.time()+365*24*3600,
+                      heartbeat=0, connection="offline", diagnostic="starting", qr="", qr_at=0,
+                      recipient=_phone(os.getenv("PHYGITAL_TEST_PHONE")),
+                      bot="", pending_account="", approval_id="")
+        _interrupt_jobs(); _enrolled.clear()
+        try:
+            whatsapp_central.launch(_state["key"])
+        except Exception:
+            _state.update(key="", expires=0, connection="offline")
+            raise HTTPException(503, "No se pudo iniciar el servicio central")
+        return {"started": True}
+
+@router.post("/stop")
+def stop(_=Depends(require_super_admin)):
+    with _lock:
+        _manual_stop_alerts()
+        whatsapp_central.stop()
+        _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0, bot="", pending_account="", approval_id="")
+        _interrupt_jobs(); _enrolled.clear()
+    return {"stopped": True}
+
+@router.post("/approve-link")
+def approve_link(data: LinkApproval, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        number = _phone(data.account)
+        if not _active() or whatsapp_central.exit_code() is not None or _state["connection"] != "approval_pending":
+            raise HTTPException(409, "No hay una vinculación pendiente")
+        if not re.fullmatch(r"[+0-9 ()-]+", data.account) or not re.fullmatch(r"52[0-9]{10}", number):
+            raise HTTPException(422, "Confirma el número mexicano de WhatsApp Business")
+        if number != _state["pending_account"] or not hmac.compare_digest(data.approval_id, _state["approval_id"]):
+            raise HTTPException(409, "La cuenta detectada cambió o no coincide con el número confirmado")
+        if number == _state["recipient"]:
+            raise HTTPException(422, "La cuenta vinculada no puede ser el contacto de prueba")
+        # Finish old jobs before switching history namespaces. No automatic replay.
+        _interrupt_jobs()
+        _remember_account(number)
+        _interrupt_jobs()
+        _enrolled.clear()
+        _state.update(bot=number, pending_account="", approval_id="", connection="initializing", diagnostic="starting")
+        return {"approved":True, "account":number}
+
+@router.post("/worker/status")
+def worker_status(data: WorkerStatus, _=Depends(_worker)):
+    if data.connection not in {"initializing", "qr", "ready", "offline", "error"}:
+        raise HTTPException(422, "Estado desconocido")
+    if data.qr and not re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/=]+", data.qr):
+        raise HTTPException(422, "QR inválido")
+    with _lock:
+        if data.connection == "ready":
+            number = _phone(data.account)
+            if not re.fullmatch(r"52[0-9]{10}", number):
+                _state.update(connection="error", diagnostic="account_unverified", qr="", heartbeat=time.time(),
+                              pending_account="", approval_id="")
+                return {"recipient": "", "bot": "", "recipients": [], "approved": False}
+            if _state["bot"] and number != _state["bot"]:
+                _state.update(connection="error", diagnostic="account_changed", qr="", heartbeat=time.time(),
+                              pending_account="", approval_id="")
+                raise HTTPException(403, "La cuenta autorizada cambió; vincula nuevamente como admin")
+            if not _state["bot"]:
+                if number != _state["pending_account"] or not _state["approval_id"]:
+                    _state.update(pending_account=number, approval_id=secrets.token_urlsafe(24))
+                _state.update(connection="approval_pending", diagnostic="admin_approval_required", qr="", heartbeat=time.time())
+                return {"recipient": "", "bot": "", "recipients": [], "approved": False}
+        else:
+            _state.update(pending_account="", approval_id="")
+            if data.connection == "qr" and _state["bot"]:
+                _interrupt_jobs()
+                _enrolled.clear()
+                _state["bot"] = ""
+        _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
+        approved = bool(_state["bot"] and _state["connection"] == "ready")
+        return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts()), "approved": approved}
+
+@router.post("/worker/inbound")
+def inbound(data: Inbound, _=Depends(_worker)):
+    with _lock:
+        if not _active() or _state["connection"] != "ready" or _phone(data.sender) not in _authorized_contacts():
+            raise HTTPException(403, "Contacto fuera de la prueba")
+        _save_message({"id": data.provider_id, "direction": "inbound", "recipient": _phone(data.sender), "text": data.text, "status": "received", "at": time.time()})
+        return {"accepted": True}
+
+@router.post("/send")
+def send(data: Outbound, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        if not _active() or _state["connection"] != "ready":
+            raise HTTPException(409, "Worker no conectado")
+        if data.account and _phone(data.account) != _state["bot"]:
+            raise HTTPException(409, "La cuenta vinculada cambió; actualiza el panel")
+        target = _phone(data.recipient) if data.recipient else _state["recipient"]
+        if target not in _authorized_contacts():
+            raise HTTPException(403, "Contacto fuera de la prueba")
+        if not data.text.strip():
+            raise HTTPException(422, "Mensaje vacío")
+        if len(_jobs)>=100:
+            raise HTTPException(429, "Cola de prueba llena")
+        job_id = secrets.token_hex(16)
+        row={"id": job_id, "direction":"outbound", "recipient":target, "text":data.text.strip(), "status":"queued", "at":time.time()}
+        _save_message(row)
+        _jobs[job_id] = row
+        return {"id":job_id, "status":"queued"}
+
+@router.post("/worker/poll")
+def poll(_=Depends(_worker)):
+    with _lock:
+        if not _active() or _state["connection"] != "ready":
+            return {"job":None}
+        allowed = _authorized_contacts()
+        for row in list(_jobs.values()):
+            if row["status"]=="queued" and row["recipient"] not in allowed:
+                _save_status(row, "unconfirmed")
+                _jobs.pop(row["id"], None)
+                continue
+            if row["status"]=="queued":
+                _save_status(row, "dispatching")
+                return {"job":{"id":row["id"],"text":row["text"],"recipient":row["recipient"]}}
+        return {"job":None}
+
+@router.post("/worker/result")
+def result(data: Result, _=Depends(_worker)):
+    with _lock:
+        row=_jobs.get(data.job_id)
+        if not row or row["status"]!="dispatching":
+            raise HTTPException(409, "Envío desconocido o ya procesado")
+        _save_status(row, "accepted_by_client" if data.accepted and data.provider_id else "unconfirmed")
+        _jobs.pop(data.job_id)
+        return {"status":row["status"]}

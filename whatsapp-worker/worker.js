@@ -1,0 +1,407 @@
+
+'use strict';
+
+const {Client, LocalAuth} = require('whatsapp-web.js');
+const QRCode = require('qrcode');
+const path = require('path');
+const os = require('os');
+
+const base = (
+ process.env.PHYGITAL_SERVER ||
+ 'https://whatsapp-bot-backend-142e.onrender.com'
+).replace(/\/$/, '');
+
+const key = process.env.PHYGITAL_WORKER_KEY;
+
+if (
+ !key ||
+ !(
+  base.startsWith('https://') ||
+  (
+   process.env.PHYGITAL_CENTRAL_WORKER === '1' &&
+   /^http:\/\/127\.0\.0\.1:\d+$/.test(base)
+  )
+ )
+) {
+ throw Error('Configura PHYGITAL_WORKER_KEY y servidor HTTPS');
+}
+
+let connection = 'initializing';
+let qr = '';
+let account = '';
+let recipient = '';
+let authorized = new Set();
+let expectedBot = '';
+let serverReady = false;
+let busy = false;
+let stopping = false;
+let diagnostic = 'starting';
+
+const client = new Client({
+ authStrategy: new LocalAuth({
+  dataPath: path.join(os.homedir(), '.phygital-wa-pilot')
+ }),
+ puppeteer: {
+  headless: true,
+  args: process.env.PHYGITAL_CENTRAL_WORKER === '1'
+   ? ['--no-sandbox', '--disable-dev-shm-usage']
+   : []
+ },
+ takeoverOnConflict: false
+});
+
+async function api(route, body) {
+
+ const r = await fetch(
+  base + '/api/whatsapp-web/pilot/worker/' + route,
+  {
+   method: 'POST',
+   redirect: 'error',
+   headers: {
+    'X-Phygital-Worker': key,
+    'Content-Type': 'application/json'
+   },
+   body: JSON.stringify(body),
+   signal: AbortSignal.timeout(15000)
+  }
+ );
+
+ if (r.status === 401 || r.status === 403) {
+  stopping = true;
+  console.error('[wa] Piloto no autorizado:', r.status, 'ruta:', route);
+  if (route === 'status') {
+   console.error('[wa] Cuenta coincide con configuracion:', Boolean(expectedBot && account === expectedBot));
+  }
+  serverReady = false;
+  await client.destroy().catch(() => {});
+  process.exitCode = 1;
+  throw Error('Piloto no autorizado');
+ }
+
+ if (!r.ok) {
+  throw Error('Servidor HTTP ' + r.status);
+ }
+
+ return r.json();
+}
+
+function phone(x) {
+
+ let p = String(x || '').replace(/[^0-9]/g, '');
+
+ if (/^521\d{10}$/.test(p)) {
+  p = '52' + p.slice(3);
+ }
+
+ if (p.length === 10) {
+  p = '52' + p;
+ }
+
+ return p;
+}
+
+client.on('qr', async value => {
+
+ try {
+
+  qr = await QRCode.toDataURL(value);
+  connection = 'qr';
+  diagnostic = 'qr_generated';
+
+  console.log('[wa] QR generado');
+
+  await tick();
+
+ } catch (_) {
+
+  connection = 'error';
+  diagnostic = 'qr_encoding_failed';
+
+ }
+
+});
+
+client.on('ready', () => {
+
+ const wid = client.info?.wid;
+
+ account = ['c.us','s.whatsapp.net'].includes(wid?.server) && /^\d+$/.test(String(wid?.user||'')) ? phone(wid.user) : '';
+
+ console.log(
+  '[wa] Tipo de identificador:',
+  wid?.server || 'desconocido'
+ );
+
+ console.log(
+  '[wa] Longitud del identificador:',
+  account.length
+ );
+
+ qr = '';
+ connection = 'ready';
+ diagnostic = 'ready';
+
+ serverReady = false;
+ console.log('[wa] WhatsApp conectado; pendiente de aprobacion administrativa');
+
+});
+
+client.on('auth_failure', () => {
+
+ qr = '';
+ connection = 'error';
+ diagnostic = 'auth_failed';
+
+});
+
+client.on('disconnected', () => {
+
+ qr = '';
+ connection = 'offline';
+ diagnostic = 'disconnected';
+
+});
+
+// RECEPCION DE MENSAJES
+
+client.on('message', async m => {
+
+ console.log('[wa] Evento de mensaje recibido');
+
+ if (stopping || connection !== 'ready' || !serverReady) {
+  console.log('[wa] Conexion no disponible');
+  return;
+ }
+
+ if (!authorized.size) {
+  console.log('[wa] Contacto de prueba no configurado');
+  return;
+ }
+
+ if (m.fromMe) {
+  console.log('[wa] Mensaje propio ignorado');
+  return;
+ }
+
+ if (String(m.from || '').endsWith('@g.us')) {
+  console.log('[wa] Mensaje grupal ignorado');
+  return;
+ }
+
+ if (m.isStatus) {
+  console.log('[wa] Estado ignorado');
+  return;
+ }
+
+ if (m.hasMedia) {
+  console.log('[wa] Multimedia aun no habilitada');
+  return;
+ }
+
+ if (!m.body) {
+  console.log('[wa] Mensaje sin texto');
+  return;
+ }
+
+ try {
+
+  const from = String(m.from || '');
+  let sender = '';
+  const direct = /^(\d+)@(?:c\.us|s\.whatsapp\.net)$/.exec(from);
+  if (direct) {
+   sender = phone(direct[1]);
+  } else if (/^\d+@lid$/.test(from)) {
+   const rows = await client.getContactLidAndPhone([from]);
+   const mapping = rows.find(row => row.lid === from);
+   const pn = /^(\d+)@(?:c\.us|s\.whatsapp\.net)$/.exec(mapping?.pn || '');
+   if (pn) sender = phone(pn[1]);
+  }
+  if (!sender) {
+   console.log('[wa] Identidad telefonica no verificada');
+   return;
+  }
+
+  console.log(
+   '[wa] Tipo de remitente:',
+   from.endsWith('@lid') ? 'lid' : 'phone'
+  );
+
+  console.log(
+   '[wa] Longitud remitente:',
+   sender.length
+  );
+
+  console.log(
+   '[wa] Coincide contacto:',
+   authorized.has(sender)
+  );
+
+  if (!authorized.has(sender)) {
+   console.log('[wa] Remitente no autorizado');
+   return;
+  }
+
+  await api('inbound', {
+   provider_id: m.id._serialized,
+   sender: sender,
+   text: m.body.slice(0, 5000)
+  });
+
+  console.log('[wa] Mensaje registrado en el servidor');
+
+ } catch (err) {
+
+  console.error(
+   '[wa] Mensaje de prueba no registrado:',
+   err?.name || 'Error'
+  );
+
+ }
+
+});
+
+// COMUNICACION CON EL SERVIDOR
+
+async function tick() {
+
+ if (busy || stopping) return;
+
+ busy = true;
+
+ try {
+
+  const reported = {connection, qr, account, diagnostic};
+  const state = await api('status', reported);
+
+  recipient = phone(state.recipient);
+  authorized = new Set((Array.isArray(state.recipients) ? state.recipients : [recipient]).map(phone).filter(n => n && n !== phone(state.bot)));
+  expectedBot = phone(state.bot);
+  const wasReady = serverReady;
+  serverReady = state.approved === true && reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
+  if (connection !== 'ready' || !serverReady) return;
+  if (!wasReady) console.log('[wa] Cuenta validada por servidor');
+
+  const {job} = await api('poll', {});
+
+  if (!job) return;
+
+  let accepted = false;
+  let provider_id = '';
+
+  try {
+
+   if (
+    !authorized.has(phone(job.recipient)) ||
+    phone(job.recipient) === phone(state.bot)
+   ) {
+    throw Error('Destinatario no autorizado');
+   }
+
+   const id = await client.getNumberId(phone(job.recipient));
+
+   if (!id) {
+    throw Error('Contacto no registrado');
+   }
+
+   const sent = await client.sendMessage(
+    id._serialized,
+    job.text
+   );
+
+   provider_id = sent?.id?._serialized || '';
+   accepted = Boolean(provider_id);
+
+   console.log(
+    '[wa] Envio aceptado:',
+    accepted
+   );
+
+  } catch (_) {
+
+   console.error('[wa] Envio no confirmado');
+
+  }
+
+  await api('result', {
+   job_id: job.id,
+   accepted,
+   provider_id
+  });
+
+ } catch (_) {
+
+  console.error(
+   '[wa] Revisa conexion y autorizacion del piloto'
+  );
+
+ } finally {
+
+  busy = false;
+
+ }
+
+}
+
+const timer = setInterval(() => {
+
+ if (stopping) {
+  clearInterval(timer);
+  return;
+ }
+
+ tick();
+
+}, 3000);
+
+client.on('loading_screen', () => {
+
+ diagnostic = 'loading';
+
+});
+
+console.log('[wa] Worker UI 177 iniciado');
+client.initialize().catch(err => {
+
+ connection = 'error';
+ diagnostic = 'initialization_failed';
+
+ console.error(
+  '[wa] Error de inicializacion:',
+  err?.name
+ );
+
+ console.error(
+  '[wa] Detalle:',
+  String(err?.message || '').slice(0, 500)
+ );
+
+ tick();
+
+});
+
+process.on('unhandledRejection', () => {
+
+ connection = 'error';
+ diagnostic = 'unexpected_rejection';
+
+ console.error('[wa] Unexpected rejection');
+
+ tick();
+
+});
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+
+ process.on(signal, async () => {
+
+  stopping = true;
+
+  clearInterval(timer);
+
+  await client.destroy().catch(() => {});
+
+  process.exit(0);
+
+ });
+
+}

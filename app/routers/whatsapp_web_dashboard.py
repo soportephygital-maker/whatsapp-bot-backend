@@ -109,6 +109,16 @@ JS = r"""
   const directoryPanel=el('details'), directoryTitle=el('summary','Directorio Excel');directoryTitle.style.cssText='cursor:pointer;font-weight:600';
   const file=el('input');file.type='file';file.accept='.xlsx';file.style.cssText='width:100%';
   const upload=el('button','Importar directorio (.xlsx)'), uploadStatus=el('p');
+  const download=el('button','Descargar plantilla Excel');
+  download.onclick=async()=>{
+   download.disabled=true;
+   try{
+    const token=localStorage.getItem('phygital_token')||'';
+    const response=await fetch('/api/whatsapp-web/pilot/directory/template',{headers:{Authorization:'Bearer '+token},cache:'no-store'});
+    if(!response.ok||token!==localStorage.getItem('phygital_token'))throw Error('No se pudo descargar la plantilla');
+    const url=URL.createObjectURL(await response.blob()), a=el('a');a.href=url;a.download='Directorio_Phygital.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   }catch(e){uploadStatus.textContent=e.message}finally{download.disabled=false}
+  };
   upload.onclick=async()=>{
    if(!file.files?.length)return;upload.disabled=true;
    try{
@@ -120,7 +130,7 @@ JS = r"""
     file.value='';await loadDirectory();
    }catch(e){uploadStatus.textContent=e.message}finally{upload.disabled=false}
   };
-  directoryPanel.append(directoryTitle,el('p','Encabezados: Número, Tienda, Puesto, Nombre, Notas. Máximo 2 MB. Las notas son opcionales.'),file,upload,uploadStatus);
+  directoryPanel.append(directoryTitle,el('p','Encabezados: Número, Tienda, Puesto, Nombre, Notas. Máximo 2 MB. Las notas son opcionales.'),download,file,upload,uploadStatus);
   list.append(newChat,search,filter,contactsList,directoryPanel,el('p','Historial temporal de pruebas; sin envíos masivos.'));
   const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection);
   const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2fr);gap:16px;align-items:start';
@@ -133,7 +143,7 @@ JS = r"""
   document.body.append(container);
   function renderChat(){
     const selected=contacts.find(c=>c.phone===activeRecipient);
-    contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone:'Selecciona un contacto autorizado';
+    contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
     chatTitle.textContent=selected?selected.name:'Conversación de prueba';
     const messages=currentMessages.filter(m=>m.recipient===activeRecipient);
     const fingerprint=JSON.stringify([activeRecipient,messages]);

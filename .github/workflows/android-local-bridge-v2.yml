@@ -95,21 +95,21 @@ jobs:
           path: phygital-bot-latest.apk
 
       - name: Validate upgrade signing certificate
-        if: env.VERSION_CODE == '83'
+        if: env.VERSION_CODE == '84'
         shell: bash
         run: |
-          curl --fail --location --silent --show-error https://github.com/soportephygital-maker/whatsapp-bot-backend/releases/download/android-v82/phygital-bot-latest.apk -o previous.apk
+          curl --fail --location --silent --show-error https://github.com/soportephygital-maker/whatsapp-bot-backend/releases/download/android-v83/phygital-bot-latest.apk -o previous.apk
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$signer" verify --print-certs previous.apk > previous-cert.txt
           "$signer" verify --print-certs phygital-bot-latest.apk > candidate-cert.txt
           diff <(grep 'certificate SHA-256 digest:' previous-cert.txt) <(grep 'certificate SHA-256 digest:' candidate-cert.txt)
 
       - name: Verify compatible backend is live
-        if: env.VERSION_CODE == '83'
+        if: env.VERSION_CODE == '84'
         shell: bash
         run: |
           for attempt in $(seq 1 40); do
-            if curl --fail --silent --max-time 10 https://whatsapp-bot-backend-142e.onrender.com/health | python -c 'import json,sys; j=json.load(sys.stdin); sys.exit(not (j.get("status")=="ok" and j.get("phygital_release")=="8.3"))'; then
+            if curl --fail --silent --max-time 10 https://whatsapp-bot-backend-142e.onrender.com/health | python -c 'import json,sys; j=json.load(sys.stdin); sys.exit(not (j.get("status")=="ok" and j.get("phygital_release")=="8.4"))'; then
               exit 0
             fi
             sleep 15
@@ -125,6 +125,6 @@ jobs:
             version_code=${{ env.VERSION_CODE }}
             version_name=${{ env.VERSION_NAME }}
             transport=android_notification
-            message=Actualización del puente móvil Phygital Bot.
+            message=Mejoras multiempresa y filtros por conversación. WhatsApp Web manual.
           files: phygital-bot-latest.apk
           make_latest: true

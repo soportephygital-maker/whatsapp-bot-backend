@@ -193,7 +193,7 @@ def startup():
 def health():
     return {
         'status': 'ok',
-        'phygital_release': '8.3',
+        'phygital_release': '8.4',
         'environment': settings.environment,
         'primary_transport': 'android_notification',
         'dashboard_ui': dashboard_email_milestone_patch.UI_VERSION,

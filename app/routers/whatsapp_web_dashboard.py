@@ -223,7 +223,34 @@ JS = r"""
   };
   directoryPanel.append(directoryTitle,el('p','Encabezados: Número, Tienda, Puesto, Nombre, Notas. Máximo 2 MB. Las notas son opcionales.'),download,file,upload,exportDirectory,uploadStatus);
   list.append(newChat,newContact,search,filter,contactsList,manage,directoryPanel,el('p','Historial guardado en PostgreSQL; sin envíos masivos.'));
-  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection);
+  const alerts=el('details'),alertsTitle=el('summary','Alertas de funcionamiento');alertsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';
+  const alertInfo=el('p','Alertas únicamente al número de prueba. Si el puente se desconecta, los avisos quedan pendientes hasta recuperar la conexión. No confirma entrega ni lectura.');
+  const alertTarget=el('p','Consultando configuración...'),alertToggle=el('button','Activar alertas'),alertRefresh=el('button','Actualizar alertas'),alertList=el('div'),alertFeedback=el('p');
+  let alertsEnabled=false,alertBusy=false,alertAt=0;
+  alertToggle.disabled=true;alertList.style.cssText='display:grid;gap:8px;max-height:36vh;overflow:auto';alertFeedback.setAttribute('role','status');
+  function drawAlerts(d){
+   alertsEnabled=Boolean(d.enabled);alertTarget.textContent='Número de prueba: +'+d.recipient+' · '+(alertsEnabled?'Alertas activadas':'Alertas desactivadas');
+   alertToggle.textContent=alertsEnabled?'Desactivar alertas':'Activar alertas';alertToggle.disabled=alertBusy||(!alertsEnabled&&!connected);
+   const labels={pending:'Pendiente de conexión',queued:'En cola',dispatching:'Enviando',accepted_by_client:'Aceptada por WhatsApp',unconfirmed:'Sin confirmar',cancelled:'Cancelada'};
+   alertList.replaceChildren(...(d.events||[]).map(e=>{const box=el('div');box.className='card';box.style.cssText='margin:0;padding:8px';box.append(el('strong',e.description),el('p',new Date(e.at*1000).toLocaleString()+' · '+(labels[e.status]||e.status)));return box}));
+   if(!d.events?.length)alertList.append(el('p','No hay alertas registradas.'));
+  }
+  async function loadAlerts(){
+   if(alertBusy||panel!==container)return;
+   alertAt=Date.now();
+   try{const d=await api('pilot/alerts');if(panel===container)drawAlerts(d)}catch(e){alertFeedback.textContent=e.message;alertToggle.disabled=true}
+  }
+  alertRefresh.onclick=loadAlerts;
+  alerts.ontoggle=()=>{if(alerts.open)loadAlerts()};
+  alertToggle.onclick=async()=>{
+   if(alertBusy||(!alertsEnabled&&!connected))return;
+   if(!alertsEnabled&&!window.confirm('¿Activar avisos automáticos al número de prueba autorizado?'))return;
+   alertBusy=true;alertToggle.disabled=true;
+   try{const d=await api('pilot/alerts','PUT',{enabled:!alertsEnabled});if(panel===container){drawAlerts(d);alertFeedback.textContent='Configuración guardada.'}}
+   catch(e){alertFeedback.textContent=e.message}finally{alertBusy=false;alertToggle.disabled=!alertsEnabled&&!connected}
+  };
+  alerts.append(alertsTitle,alertInfo,alertTarget,alertToggle,alertRefresh,alertFeedback,alertList);
+  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection,alerts);
   const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start';
   const scopedStyle=el('style');scopedStyle.textContent='#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(230px,1fr) minmax(0,2.2fr)!important}@media(max-width:1100px){#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(0,1fr)!important}}#phygitalWhatsAppWorkspace [hidden]{display:none!important}#phygitalWhatsAppWorkspace p{margin:4px 0}#phygitalWhatsAppWorkspace h2,#phygitalWhatsAppWorkspace h3{margin:4px 0 8px}';layout.className='wa-layout';
   const right=el('div');right.append(editor,form,chat);
@@ -286,6 +313,7 @@ JS = r"""
     start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];
     if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
+    if(alerts.open&&Date.now()-alertAt>=15000)await loadAlerts();
     connectionChip.textContent=connected?'● Conectado':({qr:'Escanea el QR',approval_pending:'Autorización pendiente',initializing:'Iniciando',error:'Error de conexión',disabled:'Deshabilitado'}[d.connection]||'Desconectado');connectionChip.style.color=connected?'#79f0b3':'#f2b940';
     updateList();renderChat();if(activeRecipient)await loadHistory();heading.textContent='WhatsApp Business';if(!connected)settings.open=true;
     qr.style.cssText='width:240px;max-width:100%;align-self:center;background:white;padding:8px';qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');

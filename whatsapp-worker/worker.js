@@ -269,17 +269,13 @@ async function tick() {
 
  try {
 
-  const state = await api('status', {
-   connection,
-   qr,
-   account,
-   diagnostic
-  });
+  const reported = {connection, qr, account, diagnostic};
+  const state = await api('status', reported);
 
   recipient = phone(state.recipient);
   expectedBot = phone(state.bot);
   const wasReady = serverReady;
-  serverReady = connection === 'ready' && Boolean(expectedBot && account === expectedBot);
+  serverReady = reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
   if (connection !== 'ready' || !serverReady) return;
   if (!wasReady) console.log('[wa] Cuenta validada por servidor');
 

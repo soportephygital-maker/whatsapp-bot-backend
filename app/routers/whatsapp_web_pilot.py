@@ -1,4 +1,4 @@
-"""Opt-in, single-recipient pilot for the linked-device transport.
+"""Opt-in, individual-contact pilot for the linked-device transport.
 No production conversation mutations, automatic responses or silent retries.
 Session keys, QR and pilot transcript are deliberately ephemeral.
 """
@@ -9,12 +9,15 @@ import secrets
 import hmac
 import threading
 from collections import deque
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..services import whatsapp_central
 from ..database import SessionLocal
-from ..models import Contact
+from ..models import Contact, GlobalSetting
+from io import BytesIO
+from zipfile import ZipFile
+from openpyxl import load_workbook
 
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
@@ -32,12 +35,70 @@ def _phone(value):
         value = "52" + value[3:]
     return "52" + value if len(value) == 10 else value
 
+DIRECTORY_KEY = "whatsapp_pilot_directory_v1"
+DIRECTORY_HEADERS = ("numero", "tienda", "puesto", "nombre", "notas")
+MAX_DIRECTORY = 2000
+
 def _directory():
     with SessionLocal() as db:
         rows = db.query(Contact).filter(Contact.is_active.is_(True)).order_by(Contact.id).all()
         bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
-        return [{"id": c.id, "phone": _phone(c.phone), "name": c.display_name or "Contacto"} for c in rows
-                if re.fullmatch(r"52[0-9]{10}", _phone(c.phone)) and _phone(c.phone) != bot]
+        contacts = {_phone(c.phone): {"id": c.id, "phone": _phone(c.phone), "name": c.display_name or "Contacto",
+                    "store": "", "position": "", "notes": ""} for c in rows
+                    if re.fullmatch(r"52[0-9]{10}", _phone(c.phone)) and _phone(c.phone) != bot}
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        for row in ((setting.value or {}).get("contacts", []) if setting else []):
+            number = row["phone"]
+            if number == bot:
+                continue
+            previous = contacts.get(number)
+            contacts[number] = {**row, "id": previous["id"] if previous else -int(number)}
+        return sorted(contacts.values(), key=lambda row: (row["name"].casefold(), row["phone"]))
+
+def _parse_directory(payload):
+    try:
+        with ZipFile(BytesIO(payload)) as archive:
+            if len(archive.infolist()) > 200 or sum(i.file_size for i in archive.infolist()) > 15_000_000:
+                raise ValueError("Archivo demasiado grande")
+        wb = load_workbook(BytesIO(payload), read_only=True, data_only=False, keep_links=False)
+        try:
+            ws = wb["Directorio"] if "Directorio" in wb.sheetnames else wb.active
+            rows = ws.iter_rows(max_col=5, values_only=False)
+            header = next(rows, ())
+            normalized = tuple(str(c.value or "").strip().lower().replace("ú", "u") for c in header)
+            if normalized != DIRECTORY_HEADERS:
+                raise ValueError("Encabezados requeridos: Número, Tienda, Puesto, Nombre, Notas")
+            result = {}
+            bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+            for line, cells in enumerate(rows, 2):
+                if line > MAX_DIRECTORY + 1:
+                    raise ValueError("Máximo 2000 filas por archivo")
+                if not any(c.value is not None for c in cells):
+                    continue
+                if any(c.data_type == "f" for c in cells):
+                    raise ValueError(f"Fila {line}: no se admiten fórmulas")
+                number, store, position, name, notes = [str(c.value if c.value is not None else "").strip() for c in cells]
+                if not re.fullmatch(r"[+0-9 ()-]+", number):
+                    raise ValueError(f"Fila {line}: número inválido")
+                number = _phone(number)
+                if not re.fullmatch(r"52[0-9]{10}", number) or number == bot:
+                    raise ValueError(f"Fila {line}: número mexicano inválido o cuenta propia")
+                if number in result:
+                    raise ValueError(f"Fila {line}: número duplicado")
+                if not all((store, position, name)):
+                    raise ValueError(f"Fila {line}: tienda, puesto y nombre son obligatorios")
+                if any(len(x) > n for x,n in [(store,160),(position,160),(name,160),(notes,1000)]):
+                    raise ValueError(f"Fila {line}: campo demasiado largo")
+                result[number] = {"phone":number,"store":store,"position":position,"name":name,"notes":notes}
+            if not result:
+                raise ValueError("El archivo no contiene contactos")
+            return list(result.values())
+        finally:
+            wb.close()
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("No se pudo leer un archivo .xlsx válido") from None
 
 def _authorized_contacts():
     contacts = {}
@@ -117,6 +178,31 @@ def status(_=Depends(require_super_admin)):
 def directory(_=Depends(require_super_admin)):
     _require_enabled()
     return {"contacts": _directory()}
+
+@router.post("/directory/import")
+async def import_directory(file: UploadFile = File(...), _=Depends(require_super_admin)):
+    _require_enabled()
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(422, "Selecciona un archivo .xlsx")
+    payload = await file.read(2_000_001)
+    if len(payload) > 2_000_000:
+        raise HTTPException(413, "Máximo 2 MB")
+    try:
+        rows = _parse_directory(payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    with _lock, SessionLocal() as db:
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        existing = {r["phone"]:r for r in ((setting.value or {}).get("contacts", []) if setting else [])}
+        existing.update({r["phone"]:r for r in rows})
+        if len(existing) > MAX_DIRECTORY:
+            raise HTTPException(422, "Máximo 2000 contactos en el directorio importado")
+        if setting is None:
+            setting = GlobalSetting(key=DIRECTORY_KEY)
+            db.add(setting)
+        setting.value = {"contacts":list(existing.values())}
+        db.commit()
+    return {"imported":len(rows), "total":len(existing), "authorized_for_send":False}
 
 @router.post("/enroll")
 def enroll(data: Enroll, _=Depends(require_super_admin)):

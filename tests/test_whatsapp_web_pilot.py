@@ -20,6 +20,8 @@ def test_pilot_requires_connected_worker(monkeypatch):
     monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
     monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
     monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
     p.start(None)
     try:
         with pytest.raises(HTTPException) as exc:

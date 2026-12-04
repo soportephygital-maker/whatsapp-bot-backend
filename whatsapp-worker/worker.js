@@ -5,9 +5,9 @@ const path=require('path');
 const os=require('os');
 const base=(process.env.PHYGITAL_SERVER||'https://whatsapp-bot-backend-142e.onrender.com').replace(/\/$/,'');
 const key=process.env.PHYGITAL_WORKER_KEY;
-if(!key||!base.startsWith('https://'))throw Error('Configura PHYGITAL_WORKER_KEY y servidor HTTPS');
+if(!key||!(base.startsWith('https://')||(process.env.PHYGITAL_CENTRAL_WORKER==='1'&&/^http:\/\/127\.0\.0\.1:\d+$/.test(base))))throw Error('Configura PHYGITAL_WORKER_KEY y servidor HTTPS');
 let connection='initializing',qr='',account='',recipient='',busy=false,stopping=false;
-const client=new Client({authStrategy:new LocalAuth({dataPath:path.join(os.homedir(),'.phygital-wa-pilot')}),puppeteer:{headless:true},takeoverOnConflict:false});
+const client=new Client({authStrategy:new LocalAuth({dataPath:path.join(os.homedir(),'.phygital-wa-pilot')}),puppeteer:{headless:true,args:process.env.PHYGITAL_CENTRAL_WORKER==='1'?['--no-sandbox','--disable-dev-shm-usage']:[]},takeoverOnConflict:false});
 async function api(route,body){
  const r=await fetch(base+'/api/whatsapp-web/pilot/worker/'+route,{method:'POST',redirect:'error',headers:{'X-Phygital-Worker':key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
  if(r.status===401||r.status===403){stopping=true;await client.destroy().catch(()=>{});process.exitCode=1;throw Error('Piloto no autorizado')}
@@ -44,4 +44,4 @@ async function tick(){
 }
 const timer=setInterval(()=>{if(stopping){clearInterval(timer);return}tick()},3000);
 client.initialize().catch(()=>{connection='error'});
-process.on('SIGINT',async()=>{stopping=true;clearInterval(timer);await client.destroy().catch(()=>{});process.exit(0)});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,async()=>{stopping=true;clearInterval(timer);await client.destroy().catch(()=>{});process.exit(0)});

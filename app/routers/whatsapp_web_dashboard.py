@@ -29,11 +29,11 @@ JS = r"""
   panel=el('section');panel.style.cssText='position:fixed;inset:5% 5%;overflow:auto;background:#fff;color:#17202a;border:1px solid #999;border-radius:12px;padding:20px;z-index:9002;';
   const container=panel, heading=el('h2','WhatsApp Business — Phygital 8.5'), status=el('p','Consultando...');
   const qr=el('img');qr.alt='QR de vinculación';qr.hidden=true;qr.width=240;
-  const key=el('input');key.readOnly=true;key.type='password';key.autocomplete='off';key.placeholder='Clave temporal del worker';
-  const reveal=el('button','Mostrar / ocultar clave');reveal.onclick=()=>key.type=key.type==='password'?'text':'password';
-  const instructions=el('p','Piloto de texto: inicia el worker en una PC, escanea el QR y prueba únicamente con el contacto autorizado. No activa respuestas automáticas.');
-  const start=el('button','Crear clave temporal');start.onclick=async()=>{try{const d=await api('pilot/start','POST');key.value=d.worker_key;await refresh()}catch(e){status.textContent=e.message}};
-  const stop=el('button','Detener piloto');stop.onclick=async()=>{try{await api('pilot/stop','POST');key.value='';await refresh()}catch(e){status.textContent=e.message}};
+  
+  
+  const instructions=el('p','Sesión central de prueba en Render. Escanea el QR desde WhatsApp Business. Las computadoras autorizadas comparten el mismo panel. Solo texto al contacto de prueba.');
+  const start=el('button','Vincular WhatsApp');start.onclick=async()=>{try{await api('pilot/start','POST');await refresh()}catch(e){status.textContent=e.message}};
+  const stop=el('button','Detener piloto');stop.onclick=async()=>{try{await api('pilot/stop','POST');await refresh()}catch(e){status.textContent=e.message}};
   const manual=el('a','Abrir WhatsApp Web oficial');manual.href='https://web.whatsapp.com/';manual.target='_blank';manual.rel='noopener noreferrer';
   const transcript=el('div');transcript.setAttribute('role','log');transcript.style.cssText='min-height:220px;height:42vh;overflow:auto;border:1px solid #d3ded8;border-radius:12px;padding:14px;background:#edf2ee;display:flex;flex-direction:column;gap:10px';
   const input=el('textarea');input.placeholder='Mensaje al contacto de pruebas';input.maxLength=4000;
@@ -41,7 +41,7 @@ JS = r"""
   const exit=el('button','Cerrar');exit.onclick=close;
   const header=el('div');header.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap';header.append(heading,exit);
   const connection=el('section');connection.style.cssText='border:1px solid #d3ded8;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0';
-  connection.append(el('h3','Vinculación y estado'),status,instructions,manual,start,key,reveal,stop,qr);
+  connection.append(el('h3','Vinculación y estado'),status,instructions,manual,start,stop,qr);
   const chat=el('section');chat.style.cssText='display:flex;flex-direction:column;gap:10px;min-width:0';
   input.style.cssText='width:100%;box-sizing:border-box;min-height:64px;resize:vertical;border:1px solid #aaa;border-radius:8px;padding:10px';
   send.style.cssText='background:#176c50;color:white;border:0;border-radius:8px;padding:12px';
@@ -55,8 +55,8 @@ JS = r"""
    if(refreshing||panel!==container)return;
    refreshing=true;
    try{const d=await api('pilot/status');if(panel!==container)return;
-    status.textContent='Estado: '+d.connection+(d.recipient?' | Prueba: '+d.recipient:'')+' | Puente Android sin cambios';
-    start.disabled=!d.enabled;stop.disabled=!d.enabled;send.disabled=!d.connected;
+    status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Prueba: '+d.recipient:'')+' | Puente Android sin cambios';
+    start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;send.disabled=!d.connected;
     qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');
     const fingerprint=JSON.stringify(d.messages||[]);
     if(fingerprint!==lastTranscript){

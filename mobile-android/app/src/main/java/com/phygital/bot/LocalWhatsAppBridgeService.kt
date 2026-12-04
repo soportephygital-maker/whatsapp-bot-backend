@@ -197,7 +197,7 @@ class LocalWhatsAppBridgeService : NotificationListenerService() {
             BridgeDiagnostics.record(this, "DISCARDED", "Rebote de RemoteInput", sbn.packageName, title, text)
             return
         }
-        if (!criticalShortReply && isRecentBotReply(sbn.packageName, text)) {
+        if (!criticalShortReply && isRecentBotReply(sbn.packageName, sbn.key, text)) {
             BridgeDiagnostics.record(this, "DISCARDED", "Coincide con respuesta reciente del bot", sbn.packageName, title, text)
             return
         }
@@ -292,9 +292,9 @@ class LocalWhatsAppBridgeService : NotificationListenerService() {
                     }
 
                     if (shouldReply && replyText.isNotBlank() && replyAction != null && outboundMessageId > 0) {
-                        rememberBotReply(sbn.packageName, replyText)
+                        rememberBotReply(sbn.packageName, sbn.key, replyText)
                         val sent = sendInlineReply(replyAction, replyText)
-                        if (!sent) clearRememberedBotReply(sbn.packageName, replyText)
+                        if (!sent) clearRememberedBotReply(sbn.packageName, sbn.key, replyText)
                         reportDelivery(token, outboundMessageId, sent, sbn.key, if (sent) null else "Android no pudo ejecutar RemoteInput")
                         BridgeDiagnostics.record(
                             this,
@@ -635,9 +635,9 @@ class LocalWhatsAppBridgeService : NotificationListenerService() {
                 reportDelivery(token, messageId, false, active.key, "La notificación activa no permite respuesta remota")
                 continue
             }
-            rememberBotReply(packageName, text)
+            rememberBotReply(packageName, active.key, text)
             val sent = sendInlineReply(action, text)
-            if (!sent) clearRememberedBotReply(packageName, text)
+            if (!sent) clearRememberedBotReply(packageName, active.key, text)
             reportDelivery(token, messageId, sent, active.key, if (sent) null else "Android no pudo ejecutar RemoteInput manual")
         }
     }
@@ -646,9 +646,9 @@ class LocalWhatsAppBridgeService : NotificationListenerService() {
     private fun guardKey(packageName: String, kind: String): String = "${kind}_${packageSuffix(packageName)}"
     private fun normalizedMessage(value: String): String = value.trim().replace("\\s+".toRegex(), " ")
 
-    private fun rememberBotReply(packageName: String, text: String) {
+    private fun rememberBotReply(packageName: String, conversationKey: String, text: String) {
         val prefs = getSharedPreferences(loopGuardPrefsName, MODE_PRIVATE)
-        val now = System.currentTimeMillis(); val normalized = normalizedMessage(text); val historyKey = guardKey(packageName, "reply_history")
+        val now = System.currentTimeMillis(); val normalized = normalizedMessage(text); val historyKey = guardKey("$packageName|$conversationKey", "reply_history")
         val history = try { JSONArray(prefs.getString(historyKey, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
         val fresh = JSONArray(); fresh.put(JSONObject().put("text", normalized).put("time", now))
         for (i in 0 until history.length()) {
@@ -658,33 +658,33 @@ class LocalWhatsAppBridgeService : NotificationListenerService() {
             if (rowText.isBlank() || now - rowTime !in 0..bounceWindowMs || rowText == normalized) continue
             fresh.put(JSONObject().put("text", rowText).put("time", rowTime))
         }
-        prefs.edit().putString(guardKey(packageName, "reply_text"), normalized).putLong(guardKey(packageName, "reply_time"), now).putString(historyKey, fresh.toString()).apply()
+        prefs.edit().putString(guardKey("$packageName|$conversationKey", "reply_text"), normalized).putLong(guardKey("$packageName|$conversationKey", "reply_time"), now).putString(historyKey, fresh.toString()).apply()
     }
 
-    private fun clearRememberedBotReply(packageName: String, text: String) {
+    private fun clearRememberedBotReply(packageName: String, conversationKey: String, text: String) {
         val prefs = getSharedPreferences(loopGuardPrefsName, MODE_PRIVATE); val normalized = normalizedMessage(text)
-        if (prefs.getString(guardKey(packageName, "reply_text"), null) == normalized) prefs.edit().remove(guardKey(packageName, "reply_text")).remove(guardKey(packageName, "reply_time")).apply()
+        if (prefs.getString(guardKey("$packageName|$conversationKey", "reply_text"), null) == normalized) prefs.edit().remove(guardKey("$packageName|$conversationKey", "reply_text")).remove(guardKey("$packageName|$conversationKey", "reply_time")).apply()
     }
 
-    private fun isRecentBotReply(packageName: String, text: String): Boolean {
-        val prefs = getSharedPreferences(loopGuardPrefsName, MODE_PRIVATE); val candidate = normalizedMessage(text); val now = System.currentTimeMillis(); val historyKey = guardKey(packageName, "reply_history")
+    private fun isRecentBotReply(packageName: String, conversationKey: String, text: String): Boolean {
+        val prefs = getSharedPreferences(loopGuardPrefsName, MODE_PRIVATE); val candidate = normalizedMessage(text); val now = System.currentTimeMillis(); val historyKey = guardKey("$packageName|$conversationKey", "reply_history")
         val history = try { JSONArray(prefs.getString(historyKey, "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
         for (i in 0 until history.length()) {
             val row = history.optJSONObject(i) ?: continue; val sent = row.optString("text", ""); val sentAt = row.optLong("time", 0L)
             if (sent.isBlank() || now - sentAt !in 0..bounceWindowMs) continue
             if (candidate == sent || (sent.length >= 12 && candidate.contains(sent)) || (candidate.length >= 12 && sent.contains(candidate))) return true
         }
-        val sentText = prefs.getString(guardKey(packageName, "reply_text"), null) ?: return false; val sentAt = prefs.getLong(guardKey(packageName, "reply_time"), 0L)
+        val sentText = prefs.getString(guardKey("$packageName|$conversationKey", "reply_text"), null) ?: return false; val sentAt = prefs.getLong(guardKey("$packageName|$conversationKey", "reply_time"), 0L)
         if (now - sentAt !in 0..bounceWindowMs) return false
         return candidate == sentText || (sentText.length >= 12 && candidate.contains(sentText)) || (candidate.length >= 12 && sentText.contains(candidate))
     }
 
     private fun isBounceDuplicate(packageName: String, notificationKey: String, text: String): Boolean {
         val prefs = getSharedPreferences(loopGuardPrefsName, MODE_PRIVATE); val now = System.currentTimeMillis(); val candidate = normalizedMessage(text)
-        val key = guardKey(packageName, "bounce_text"); val notificationKeyPref = guardKey(packageName, "bounce_notification_key"); val timeKey = guardKey(packageName, "bounce_time")
+        val key = guardKey("$packageName|$notificationKey", "bounce_text"); val notificationKeyPref = guardKey("$packageName|$notificationKey", "bounce_notification_key"); val timeKey = guardKey("$packageName|$notificationKey", "bounce_time")
         val previousText = prefs.getString(key, null); val previousNotificationKey = prefs.getString(notificationKeyPref, null); val previousAt = prefs.getLong(timeKey, 0L)
         val recent = now - previousAt in 0..duplicateWindowMs; val sameText = previousText == candidate; val sameNotification = previousNotificationKey == notificationKey
-        if (recent && sameText && (sameNotification || previousNotificationKey != null)) return true
+        if (recent && sameText && sameNotification) return true
         prefs.edit().putString(key, candidate).putString(notificationKeyPref, notificationKey).putLong(timeKey, now).apply(); return false
     }
 

@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, Contact, GlobalSetting
+from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting
 
 actual_directory = p._directory
 
@@ -12,6 +12,7 @@ def isolated_history(monkeypatch):
     engine = create_engine('sqlite:///:memory:')
     WhatsAppPilotMessage.__table__.create(engine)
     WhatsAppPilotAccount.__table__.create(engine)
+    WhatsAppPilotAlert.__table__.create(engine)
     Contact.__table__.create(engine)
     GlobalSetting.__table__.create(engine)
     monkeypatch.setattr(p, 'SessionLocal', sessionmaker(bind=engine))
@@ -195,3 +196,46 @@ def test_link_control_routes_require_exact_admin():
     for path in ("/start","/stop","/status","/approve-link"):
         route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
         assert any(d.call is require_super_admin for d in route.dependant.dependencies)
+
+
+def test_alerts_wait_for_recovery_and_do_not_repeat(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    monkeypatch.setattr(p.whatsapp_central,'stop',lambda: None)
+    monkeypatch.setattr(p.whatsapp_central,'running',lambda: False)
+    monkeypatch.setattr(p.whatsapp_central,'exit_code',lambda: None)
+    p.start(None)
+    try:
+        confirm_account("525550000000")
+        monkeypatch.setattr(p.whatsapp_central,'running',lambda: True)
+        assert not p.alert_status(None)["enabled"]
+        p.configure_alerts(p.AlertConfig(enabled=True),None)
+        p._monitor_alerts()
+        monkeypatch.setattr(p.whatsapp_central,'running',lambda: False)
+        monkeypatch.setattr(p.whatsapp_central,'exit_code',lambda: 1)
+        p._monitor_alerts()
+        p._monitor_alerts()
+        events=p.alert_status(None)["events"]
+        assert len(events)==1 and events[0]["status"]=="pending"
+        assert not p._jobs
+        monkeypatch.setattr(p.whatsapp_central,'running',lambda: True)
+        monkeypatch.setattr(p.whatsapp_central,'exit_code',lambda: None)
+        p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        p._monitor_alerts()
+        job=p.poll(None)["job"]
+        assert job["recipient"]=="525550000001"
+        assert job["text"].startswith("[ALERTA PHYGITAL]")
+        p.result(p.Result(job_id=job["id"],accepted=False),None)
+        p._monitor_alerts()
+        assert len(p.alert_status(None)["events"])==1
+        assert p.alert_status(None)["events"][0]["status"]=="unconfirmed"
+        assert p.poll(None)["job"] is None
+        p.stop(None)
+        p._monitor_alerts()
+        assert len(p.alert_status(None)["events"])==1
+    finally:
+        p.stop(None)

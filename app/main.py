@@ -19,13 +19,13 @@ app.add_middleware(
     allow_headers=['*'],
 )
 app.include_router(auth.router)
-from .routers import phygital_agent, whatsapp_web_dashboard
+from .routers import phygital_agent, whatsapp_web_dashboard, whatsapp_web_pilot
 app.include_router(whatsapp_web_dashboard.router)
 app.include_router(phygital_agent.router)
 app.include_router(phygital_agent.ui_router)
 _agent_original_html = dashboard_email_milestone_patch._html
 def _agent_html():
-    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js?v=2026.12.04-177" defer></script></body>')
+    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js?v=2026.12.04-178" defer></script></body>')
 dashboard_email_milestone_patch._html = _agent_html
 app.include_router(super_admin.router)
 app.include_router(super_admin_email_pause.router)
@@ -185,6 +185,8 @@ def startup():
         db.close()
 
     phygital_agent.start()
+    if settings.environment.lower() == 'production':
+        whatsapp_web_pilot.start_alert_monitor()
     if settings.environment.lower() == 'production' and not _escalation_thread_started:
         _escalation_thread_started = True
         threading.Thread(target=_escalation_loop, name='support-escalations', daemon=True).start()
@@ -212,3 +214,8 @@ def root():
         'primary_transport': 'android_notification',
         'webhook': '/webhook',
     }
+
+
+@app.on_event('shutdown')
+def stop_whatsapp_alert_monitor():
+    whatsapp_web_pilot.stop_alert_monitor()

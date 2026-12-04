@@ -1,0 +1,47 @@
+'use strict';
+const {Client,LocalAuth}=require('whatsapp-web.js');
+const QRCode=require('qrcode');
+const path=require('path');
+const os=require('os');
+const base=(process.env.PHYGITAL_SERVER||'https://whatsapp-bot-backend-142e.onrender.com').replace(/\/$/,'');
+const key=process.env.PHYGITAL_WORKER_KEY;
+if(!key||!base.startsWith('https://'))throw Error('Configura PHYGITAL_WORKER_KEY y servidor HTTPS');
+let connection='initializing',qr='',account='',recipient='',busy=false,stopping=false;
+const client=new Client({authStrategy:new LocalAuth({dataPath:path.join(os.homedir(),'.phygital-wa-pilot')}),puppeteer:{headless:true},takeoverOnConflict:false});
+async function api(route,body){
+ const r=await fetch(base+'/api/whatsapp-web/pilot/worker/'+route,{method:'POST',redirect:'error',headers:{'X-Phygital-Worker':key,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
+ if(r.status===401||r.status===403){stopping=true;await client.destroy().catch(()=>{});process.exitCode=1;throw Error('Piloto no autorizado')}
+ if(!r.ok)throw Error('Servidor HTTP '+r.status);
+ return r.json();
+}
+function phone(x){let p=String(x||'').replace(/[^0-9]/g,'');return p.length===10?'52'+p:p}
+client.on('qr',async value=>{try{qr=await QRCode.toDataURL(value);connection='qr'}catch(_){connection='error'}});
+client.on('ready',()=>{account=phone(client.info?.wid?.user);qr='';connection='ready'});
+client.on('auth_failure',()=>{qr='';connection='error'});
+client.on('disconnected',()=>{qr='';connection='offline'});
+client.on('message',async m=>{
+ if(stopping||connection!=='ready'||!recipient||m.fromMe||m.from.endsWith('@g.us')||m.isStatus||m.hasMedia||!m.body)return;
+ try{const c=await m.getContact();const sender=phone(c.number);if(sender!==recipient)return;
+ await api('inbound',{provider_id:m.id._serialized,sender,text:m.body.slice(0,5000)})}catch(_){console.error('Mensaje de prueba no registrado')}
+});
+async function tick(){
+ if(busy||stopping)return;busy=true;
+ try{
+  const state=await api('status',{connection,qr,account});recipient=phone(state.recipient);
+  if(connection!=='ready')return;
+  const {job}=await api('poll',{});
+  if(!job)return;
+  let accepted=false,provider_id='';
+  try{
+   if(phone(job.recipient)!==recipient||recipient===phone(state.bot))throw Error('Destinatario no autorizado');
+   const id=await client.getNumberId(recipient);
+   if(!id)throw Error('Contacto no registrado');
+   const sent=await client.sendMessage(id._serialized,job.text);
+   provider_id=sent?.id?._serialized||'';accepted=Boolean(provider_id);
+  }catch(_){console.error('Envío no confirmado')}
+  await api('result',{job_id:job.id,accepted,provider_id});
+ }catch(_){console.error('Revisa conexión y autorización del piloto')}finally{busy=false}
+}
+const timer=setInterval(()=>{if(stopping){clearInterval(timer);return}tick()},3000);
+client.initialize().catch(()=>{connection='error'});
+process.on('SIGINT',async()=>{stopping=true;clearInterval(timer);await client.destroy().catch(()=>{});process.exit(0)});

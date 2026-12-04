@@ -58,7 +58,8 @@ def _directory(include_inactive=False):
             contacts[number] = {**row, "id": previous["id"] if previous else -int(number),
                                 "company": row.get("company", ""),
                                 "active": bool(row.get("active", True)) and (previous is None or previous["active"])}
-        return sorted((c for c in contacts.values() if include_inactive or c["active"]), key=lambda row: (row["name"].casefold(), row["phone"]))
+        excluded = set((setting.value or {}).get("excluded", [])) if setting else set()
+        return sorted((c for c in contacts.values() if c["phone"] not in excluded and (include_inactive or c["active"])), key=lambda row: (row["name"].casefold(), row["phone"]))
 
 def _parse_directory(payload):
     try:
@@ -354,7 +355,7 @@ def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
             query = query.filter(WhatsAppPilotMessage.id < before)
         rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
         page = rows[:100]
-        return {"account": account, "messages":[_message_dict(row) for row in reversed(page)],
+        return {"account": account, "revision": _history_revision(db,account), "messages":[_message_dict(row) for row in reversed(page)],
                 "next_before":page[-1].id if len(rows)>100 else None}
 
 def _configured():
@@ -416,6 +417,68 @@ class DirectoryContact(BaseModel):
     company: str = Field(default="", max_length=160)
     notes: str = Field(default="", max_length=1000)
 
+class DeleteConfirmation(BaseModel):
+    confirmation: str = Field(max_length=32)
+
+class HistoryDeletion(DeleteConfirmation):
+    account: str = Field(min_length=10,max_length=32)
+    recipient: str = Field(default="",max_length=32)
+    cursor: int | None = Field(default=None,gt=0)
+
+def _confirm_delete(data):
+    if data.confirmation != "ELIMINAR":
+        raise HTTPException(422,"Escribe ELIMINAR para confirmar")
+
+def _history_revision(db, account):
+    setting=db.get(GlobalSetting,"wa_history_revision_"+account)
+    return (setting.value or {}).get("revision","") if setting else ""
+
+@router.post("/history/delete")
+def delete_history(data: HistoryDeletion, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        if data.account != account:
+            raise HTTPException(409,"La cuenta cambió; actualiza el panel")
+        if data.cursor is not None and not data.recipient:
+            raise HTTPException(422,"Selecciona la conversación del mensaje")
+        number=_phone(data.recipient)
+        if data.recipient and not re.fullmatch(r"[1-9][0-9]{9,14}",number):
+            raise HTTPException(422,"Número inválido")
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotMessage).filter_by(account=account)
+            if number:
+                query=query.filter_by(recipient=number)
+            if data.cursor is not None:
+                query=query.filter_by(id=data.cursor)
+            if query.filter(WhatsAppPilotMessage.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay mensajes pendientes; espera a que terminen antes de eliminar")
+            deleted=query.delete(synchronize_session=False)
+            key="wa_history_revision_"+account
+            setting=db.get(GlobalSetting,key)
+            if setting is None:
+                setting=GlobalSetting(key=key)
+                db.add(setting)
+            setting.value={"revision":secrets.token_hex(16)}
+            db.commit()
+            return {"deleted":deleted,"revision":setting.value["revision"]}
+
+@router.post("/alerts/delete-history")
+def delete_alert_history(data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target)
+            if query.filter(WhatsAppPilotAlert.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay alertas en envío; inténtalo después")
+            deleted=query.delete(synchronize_session=False)
+            db.commit()
+            return {"deleted":deleted}
+
 class DirectoryActive(BaseModel):
     active: bool
 
@@ -450,7 +513,7 @@ def _write_directory_row(row):
         if setting is None:
             setting = GlobalSetting(key=DIRECTORY_KEY)
             db.add(setting)
-        setting.value = {"contacts":list(existing.values())}
+        setting.value = {**(setting.value or {}), "contacts":list(existing.values()), "excluded":[n for n in (setting.value or {}).get("excluded",[]) if n != row["phone"]]}
         db.commit()
 
 def _manual_contact(data):
@@ -508,6 +571,34 @@ def set_directory_contact_active(number: str, data: DirectoryActive, _=Depends(r
         _write_directory_row({**row,"active":data.active})
         _enrolled.pop(number,None)
         return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.post("/directory/contact/{number}/delete")
+def delete_directory_contact(number: str, data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        if number == _phone(os.getenv("PHYGITAL_TEST_PHONE")):
+            raise HTTPException(409,"El número de prueba está reservado por la configuración del sistema")
+        current=next((c for c in _directory(include_inactive=True) if c["phone"]==number),None)
+        if not current:
+            raise HTTPException(404,"Contacto no encontrado")
+        if any(row["recipient"]==number for row in _jobs.values()):
+            raise HTTPException(409,"Hay envíos pendientes para este contacto")
+        with SessionLocal() as db:
+            setting=db.get(GlobalSetting,DIRECTORY_KEY)
+            if setting is None:
+                setting=GlobalSetting(key=DIRECTORY_KEY)
+                db.add(setting)
+            value=dict(setting.value or {})
+            value["contacts"]=[r for r in value.get("contacts",[]) if r["phone"]!=number]
+            # A synced contact belongs to the shared core directory; remove it from
+            # this workspace without deleting records used by other modules.
+            if current["id"]>0:
+                value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
+            setting.value=value
+            db.commit()
+        _enrolled.pop(number,None)
+        return {"deleted":True,"history_preserved":True}
 
 @router.get("/directory/export")
 def directory_export(_=Depends(require_super_admin)):

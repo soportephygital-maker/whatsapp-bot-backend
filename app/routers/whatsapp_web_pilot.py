@@ -78,7 +78,7 @@ class Result(BaseModel):
 def status(_=Depends(require_super_admin)):
     with _lock:
         if not _configured():
-            return {"enabled": False, "connected": False, "connection": "disabled", "qr": "", "messages": [], "pilot_only": True}
+            return {"enabled": False, "connected": False, "connection": "disabled", "qr": "", "messages": [], "pilot_only": True, "runtime_available": whatsapp_central.available(), "server_worker": whatsapp_central.running()}
         return _snapshot()
 
 @router.post("/start")

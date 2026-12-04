@@ -1,0 +1,16 @@
+{
+  "name": "phygital-whatsapp-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node worker.js",
+    "check": "node --check worker.js"
+  },
+  "dependencies": {
+    "whatsapp-web.js": "1.34.8",
+    "qrcode": "1.5.4"
+  }
+}

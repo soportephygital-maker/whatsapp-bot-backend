@@ -37,7 +37,7 @@ JS = r"""
   const manual=el('a','Abrir WhatsApp Web oficial');manual.href='https://web.whatsapp.com/';manual.target='_blank';manual.rel='noopener noreferrer';
   const transcript=el('div');transcript.setAttribute('role','log');transcript.style.cssText='min-height:220px;height:42vh;overflow:auto;border:1px solid #d3ded8;border-radius:12px;padding:14px;background:#edf2ee;display:flex;flex-direction:column;gap:10px';
   const input=el('textarea');input.placeholder='Mensaje al contacto de pruebas';input.maxLength=4000;
-  const send=el('button','Enviar mensaje de prueba');send.disabled=true;send.onclick=async()=>{send.disabled=true;try{await api('pilot/send','POST',{text:input.value});input.value='';await refresh()}catch(e){status.textContent=e.message}};
+  const send=el('button','Enviar mensaje');send.disabled=true;
   const exit=el('button','Cerrar');exit.onclick=close;
   const header=el('div');header.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap';header.append(heading,exit);
   const connection=el('section');connection.style.cssText='border:1px solid #d3ded8;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px;min-width:0';
@@ -83,7 +83,8 @@ JS = r"""
   form.append(formTitle,formHelp,el('label','Contacto autorizado'),destination,el('label','Mensaje inicial'),initial,compose,cancel);
   list.append(newChat,search,filter,contact,summary,noMatch,el('p','Directorio multiempresa e historial persistente: pendientes.'));
   const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection);
-  const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start';
+  const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:minmax(220px,1fr) minmax(0,2fr);gap:16px;align-items:start';
+  const media=window.matchMedia('(max-width:760px)');const resize=()=>{layout.style.gridTemplateColumns=media.matches?'minmax(0,1fr)':'minmax(220px,1fr) minmax(0,2fr)'};resize();
   const right=el('div');right.append(form,chat);
   layout.append(list,right);container.append(header,layout,settings);
   settings.open=true;
@@ -110,7 +111,7 @@ JS = r"""
      transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes de prueba.')]));
      lastTranscript=fingerprint;transcript.scrollTop=transcript.scrollHeight;
     }
-   }catch(e){status.textContent=e.message;send.disabled=true;qr.hidden=true}finally{refreshing=false}
+   }catch(e){connected=false;status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;settings.open=true}finally{refreshing=false}
   }
   await refresh();if(panel===container)timer=setInterval(refresh,3000);
  }

@@ -253,6 +253,7 @@ class Inbound(BaseModel):
 class Outbound(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     recipient: str = Field(default="", max_length=32)
+    account: str = Field(default="", max_length=32)
 
 class DirectoryContact(BaseModel):
     phone: str = Field(min_length=10, max_length=32)
@@ -551,6 +552,8 @@ def send(data: Outbound, _=Depends(require_super_admin)):
     with _lock:
         if not _active() or _state["connection"] != "ready":
             raise HTTPException(409, "Worker no conectado")
+        if data.account and _phone(data.account) != _state["bot"]:
+            raise HTTPException(409, "La cuenta vinculada cambió; actualiza el panel")
         target = _phone(data.recipient) if data.recipient else _state["recipient"]
         if target not in _authorized_contacts():
             raise HTTPException(403, "Contacto fuera de la prueba")

@@ -12,6 +12,7 @@ from collections import deque
 from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
+from ..services import whatsapp_central
 
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
@@ -53,7 +54,7 @@ def _snapshot():
             "connection": _state["connection"] if active else "offline",
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
             "recipient": _state["recipient"], "messages": list(_messages),
-            "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True}
+            "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
 
 class WorkerStatus(BaseModel):
     connection: str
@@ -77,22 +78,32 @@ class Result(BaseModel):
 def status(_=Depends(require_super_admin)):
     with _lock:
         if not _configured():
-            return {"enabled": False, "connected": False, "connection": "disabled", "qr": "", "messages": [], "pilot_only": True}
+            return {"enabled": False, "connected": False, "connection": "disabled", "qr": "", "messages": [], "pilot_only": True, "runtime_available": whatsapp_central.available(), "server_worker": whatsapp_central.running()}
         return _snapshot()
 
 @router.post("/start")
 def start(_=Depends(require_super_admin)):
     _require_enabled()
     with _lock:
-        _state.update(key=secrets.token_urlsafe(32), expires=time.time()+12*3600,
+        if whatsapp_central.running():
+            return {"started": True, "already_running": True}
+        if not whatsapp_central.available():
+            raise HTTPException(503, "Runtime de WhatsApp no instalado en Render")
+        _state.update(key=secrets.token_urlsafe(32), expires=time.time()+365*24*3600,
                       heartbeat=0, connection="offline", qr="", qr_at=0,
                       recipient=_phone(os.getenv("PHYGITAL_TEST_PHONE")),
                       bot=_phone(os.getenv("PHYGITAL_BOT_PHONE")))
         _jobs.clear(); _messages.clear(); _seen.clear()
-        return {"worker_key": _state["key"], "expires_in_hours": 12}
+        try:
+            whatsapp_central.launch(_state["key"])
+        except Exception:
+            _state.update(key="", expires=0, connection="offline")
+            raise HTTPException(503, "No se pudo iniciar el servicio central")
+        return {"started": True}
 
 @router.post("/stop")
 def stop(_=Depends(require_super_admin)):
+    whatsapp_central.stop()
     with _lock:
         _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0)
         _jobs.clear(); _messages.clear(); _seen.clear()

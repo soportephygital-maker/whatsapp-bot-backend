@@ -526,17 +526,17 @@ class MainActivity : Activity() {
         content.addView(appGroup)
 
         content.addView(TextView(this).apply {
-            text = "\nEmpresa que atenderá este teléfono"
+            text = "\nEmpresas que atenderá este teléfono"
             textSize = 17f
         })
         content.addView(TextView(this).apply {
-            text = "Selecciona una empresa. Al guardar, la app habilitará automáticamente las tiendas de esa empresa para que el puente pueda responder sus chats."
+            text = "Selecciona una o varias empresas. El puente atenderá todas las tiendas de las empresas marcadas."
         })
 
-        val companyGroup = RadioGroup(this).apply {
+        val companyGroup = LinearLayout(this).apply {
             orientation = RadioGroup.VERTICAL
         }
-        val companyByRadioId = mutableMapOf<Int, JSONObject>()
+        val companyChecks = mutableMapOf<Int, CheckBox>()
         val storesByCompanyId = mutableMapOf<Int, MutableList<Int>>()
         val companyNameById = mutableMapOf<Int, String>()
         val activeCompanies = mutableListOf<JSONObject>()
@@ -558,66 +558,31 @@ class MainActivity : Activity() {
             }
             storesByCompanyId[companyId] = storeIds
 
-            val radio = RadioButton(this).apply {
+            val radio = CheckBox(this).apply {
                 text = if (storeIds.isEmpty()) "$companyName (sin tiendas configuradas)" else companyName
                 id = View.generateViewId()
                 isEnabled = storeIds.isNotEmpty()
             }
-            companyByRadioId[radio.id] = company
+            companyChecks[companyId] = radio
             companyGroup.addView(radio)
         }
 
-        // Preserve the previous company if available. If this is the first time,
-        // infer it from selected stores; with a single active company select it automatically.
-        var initialCompanyId = previouslySelectedCompanyId
-        if (initialCompanyId <= 0 && previouslySelectedStores.isNotEmpty()) {
-            for ((companyId, storeIds) in storesByCompanyId) {
-                if (storeIds.any { previouslySelectedStores.contains(it.toString()) }) {
-                    initialCompanyId = companyId
-                    break
-                }
-            }
+        val savedIds = prefs.getStringSet("selected_company_ids", emptySet()).orEmpty()
+        val initialIds = if (savedIds.isNotEmpty()) savedIds.mapNotNull { it.toIntOrNull() }.toSet()
+            else if (previouslySelectedCompanyId > 0) setOf(previouslySelectedCompanyId)
+            else storesByCompanyId.filterValues { ids -> ids.any { previouslySelectedStores.contains(it.toString()) } }.keys
+        for ((id, check) in companyChecks) {
+            check.isChecked = check.isEnabled && (id in initialIds || (initialIds.isEmpty() && companyChecks.size == 1))
         }
-        if (initialCompanyId <= 0 && activeCompanies.size == 1) {
-            initialCompanyId = activeCompanies.first().optInt("id", 0)
-        }
-        for ((radioId, company) in companyByRadioId) {
-            if (company.optInt("id", 0) == initialCompanyId) {
-                companyGroup.check(radioId)
-                break
-            }
-        }
-
         if (activeCompanies.isEmpty()) {
-            content.addView(TextView(this).apply {
-                text = "No se pudieron cargar empresas activas. Verifica la sesión y vuelve a abrir Configuración."
-            })
+            content.addView(TextView(this).apply { text = "No se pudieron cargar empresas. Se conservará la selección anterior." })
         } else {
+            content.addView(CheckBox(this).apply {
+                text = "Todas las empresas disponibles"
+                isChecked = companyChecks.values.filter { it.isEnabled }.all { it.isChecked }
+                setOnCheckedChangeListener { _, checked -> companyChecks.values.filter { it.isEnabled }.forEach { it.isChecked = checked } }
+            })
             content.addView(companyGroup)
-        }
-
-        val selectedCompanyStatus = TextView(this).apply {
-            val name = companyNameById[initialCompanyId]
-            text = if (name.isNullOrBlank()) {
-                "Empresa activa: NINGUNA"
-            } else {
-                val count = storesByCompanyId[initialCompanyId]?.size ?: 0
-                "Empresa activa: $name · $count tienda(s)"
-            }
-            setPadding(0, 8, 0, 4)
-        }
-        content.addView(selectedCompanyStatus)
-
-        companyGroup.setOnCheckedChangeListener { _, checkedId ->
-            val company = companyByRadioId[checkedId]
-            val companyId = company?.optInt("id", 0) ?: 0
-            val companyName = companyNameById[companyId].orEmpty()
-            val count = storesByCompanyId[companyId]?.size ?: 0
-            selectedCompanyStatus.text = if (companyId > 0) {
-                "Empresa activa: $companyName · $count tienda(s)"
-            } else {
-                "Empresa activa: NINGUNA"
-            }
         }
 
         content.addView(TextView(this).apply {
@@ -625,8 +590,10 @@ class MainActivity : Activity() {
             textSize = 16f
         })
         content.addView(Button(this).apply {
-            text = "Seleccionar empresa o ambas"
-            setOnClickListener { showCompanyPicker() }
+            text = "WhatsApp Web (vinculación manual)"
+            setOnClickListener {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://web.whatsapp.com/")))
+            }
         })
         content.addView(notificationAccessButton())
         content.addView(batteryOptimizationButton())
@@ -649,26 +616,23 @@ class MainActivity : Activity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val checkedCompanyId = companyByRadioId[companyGroup.checkedRadioButtonId]?.optInt("id", 0) ?: 0
-                if (activeCompanies.isNotEmpty() && checkedCompanyId <= 0) {
-                    Toast.makeText(this, "Selecciona la empresa que atenderá este teléfono.", Toast.LENGTH_LONG).show()
+                val checkedIds = if (activeCompanies.isEmpty()) initialIds else companyChecks.filterValues { it.isEnabled && it.isChecked }.keys
+                if (activeCompanies.isNotEmpty() && checkedIds.isEmpty()) {
+                    Toast.makeText(this, "Selecciona al menos una empresa.", Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
-
-                val selectedStoreIds = storesByCompanyId[checkedCompanyId].orEmpty().map { it.toString() }.toSet()
-                if (checkedCompanyId > 0 && selectedStoreIds.isEmpty()) {
-                    Toast.makeText(this, "La empresa seleccionada no tiene tiendas configuradas.", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
-                val selectedCompanyName = companyNameById[checkedCompanyId].orEmpty()
+                val selectedStoreIds = if (activeCompanies.isEmpty()) previouslySelectedStores.toSet()
+                    else checkedIds.flatMap { storesByCompanyId[it].orEmpty() }.map { it.toString() }.toSet()
+                val checkedCompanyId = checkedIds.firstOrNull() ?: 0
+                val selectedCompanyName = if (activeCompanies.isEmpty()) prefs.getString("selected_company_name", "").orEmpty()
+                    else checkedIds.mapNotNull { companyNameById[it] }.joinToString(" / ")
                 val selectedApp = if (waRadio.isChecked) "com.whatsapp" else "com.whatsapp.w4b"
                 prefs.edit()
                     .putString("selected_whatsapp_package", selectedApp)
                     .putBoolean("app_enabled_com_whatsapp", selectedApp == "com.whatsapp")
                     .putBoolean("app_enabled_com_whatsapp_w4b", selectedApp == "com.whatsapp.w4b")
                     .putBoolean("package_gate_v3_single_app", true)
-                    .putStringSet("selected_company_ids", if (checkedCompanyId > 0) setOf(checkedCompanyId.toString()) else emptySet())
+                    .putStringSet("selected_company_ids", checkedIds.map { it.toString() }.toSet())
                     .putInt("selected_company_id", checkedCompanyId)
                     .putString("selected_company_name", selectedCompanyName)
                     .putStringSet("selected_store_ids", selectedStoreIds)

@@ -359,8 +359,7 @@ def _sticky_company_input(data: local_bridge.LocalInbound, db: Session) -> local
         return data
     payload = data.dict()
     payload['selected_store_ids'] = [row.id for row in matching_stores]
-    if len(matching_stores) == 1:
-        payload['store_id'] = matching_stores[0].id
+    payload['store_id'] = matching_stores[0].id if len(matching_stores) == 1 else None
     return local_bridge.LocalInbound(**payload)
 
 
@@ -616,7 +615,14 @@ def ticketed_local_inbound(
     effective_data = _sticky_company_input(data, db)
 
     pre_local_user_id = local_bridge._local_user_id(effective_data)
+    explicit_target, explicit_meta = _explicit_company_match(db, effective_data.text)
     pre_conversation = _active_conversation(db, pre_local_user_id)
+    if explicit_target and explicit_meta.get('matched') and _company_is_selected(effective_data, explicit_target, db):
+        pre_conversation = db.query(Conversation).filter(
+            Conversation.wa_user_id == pre_local_user_id,
+            Conversation.company_id == explicit_target.id,
+            Conversation.status.in_(['open', 'help_pending', 'human_active', 'bot_paused']),
+        ).order_by(Conversation.updated_at.desc(), Conversation.id.desc()).first()
     pre_state = pre_conversation.state if pre_conversation else None
 
     result = local_bridge.local_inbound(data=effective_data, operator=operator, db=db)

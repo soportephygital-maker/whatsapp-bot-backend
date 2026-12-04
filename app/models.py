@@ -272,3 +272,11 @@ class WhatsAppPilotMessage(Base):
     text: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(32))
     at: Mapped[float] = mapped_column(Float)
+
+
+class WhatsAppPilotAccount(Base):
+    """Last explicitly approved account; does not authorize a new worker session."""
+    __tablename__ = 'whatsapp_pilot_account'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    phone: Mapped[str] = mapped_column(String(32))
+    approved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

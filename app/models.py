@@ -1,6 +1,6 @@
 import os
 from datetime import datetime
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, event
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, LargeBinary, String, Text, UniqueConstraint, Float, event
 from sqlalchemy.orm import Mapped, Session as SASession, mapped_column, relationship
 from .database import Base
 
@@ -259,3 +259,16 @@ def _suppress_primary_admin_audit(session, flush_context, instances):
     for obj in list(session.new):
         if isinstance(obj, AuditLog) and obj.username == primary_admin:
             session.expunge(obj)
+
+
+class WhatsAppPilotMessage(Base):
+    __tablename__ = 'whatsapp_pilot_messages'
+    __table_args__ = (UniqueConstraint('account', 'direction', 'message_key', name='uq_wa_pilot_message'),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account: Mapped[str] = mapped_column(String(32), index=True)
+    recipient: Mapped[str] = mapped_column(String(32), index=True)
+    direction: Mapped[str] = mapped_column(String(16))
+    message_key: Mapped[str] = mapped_column(String(300))
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(32))
+    at: Mapped[float] = mapped_column(Float)

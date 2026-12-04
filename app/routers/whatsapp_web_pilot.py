@@ -8,12 +8,13 @@ import time
 import secrets
 import hmac
 import threading
+import logging
 from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..services import whatsapp_central
 from ..database import SessionLocal
-from ..models import Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount
+from ..models import Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
@@ -57,7 +58,8 @@ def _directory(include_inactive=False):
             contacts[number] = {**row, "id": previous["id"] if previous else -int(number),
                                 "company": row.get("company", ""),
                                 "active": bool(row.get("active", True)) and (previous is None or previous["active"])}
-        return sorted((c for c in contacts.values() if include_inactive or c["active"]), key=lambda row: (row["name"].casefold(), row["phone"]))
+        excluded = set((setting.value or {}).get("excluded", [])) if setting else set()
+        return sorted((c for c in contacts.values() if c["phone"] not in excluded and (include_inactive or c["active"])), key=lambda row: (row["name"].casefold(), row["phone"]))
 
 def _parse_directory(payload):
     try:
@@ -135,6 +137,147 @@ def _remember_account(number):
         row.approved_at = datetime.utcnow()
         db.commit()
 
+ALERT_KEY = "whatsapp_pilot_alert_config_v1"
+ALERT_INTERVAL = 300
+ALERT_CODES = {
+    "worker_exit": "El puente de WhatsApp se cerró inesperadamente.",
+    "heartbeat_lost": "Se perdió la comunicación con el puente de WhatsApp.",
+    "connection_error": "El puente de WhatsApp reportó un error de conexión.",
+    "send_failed": "Un mensaje de WhatsApp no pudo confirmarse.",
+}
+_alert_thread = None
+_alert_stop = threading.Event()
+
+def _alert_config(db):
+    setting = db.get(GlobalSetting, ALERT_KEY)
+    return setting, dict(setting.value or {}) if setting else {}
+
+def _alert_enabled(config, account, target):
+    return bool(config.get("enabled") and config.get("account") == account
+                and config.get("recipient") == target and target and target != account)
+
+def _record_alert(db, account, target, code, now):
+    previous = db.query(WhatsAppPilotAlert).filter_by(account=account, recipient=target, code=code).order_by(
+                WhatsAppPilotAlert.id.desc()).first()
+    if previous and (previous.status == "pending" or now-previous.created_at < ALERT_INTERVAL):
+        return
+    db.add(WhatsAppPilotAlert(account=account, recipient=target, code=code, status="pending", created_at=now))
+
+def _monitor_alerts():
+    if not _configured():
+        return
+    with _lock:
+        now = time.time()
+        account = _account()
+        target = _phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        ready = bool(_active() and _state["connection"] == "ready" and _state["bot"] == account
+                     and whatsapp_central.running() and whatsapp_central.exit_code() is None)
+        with SessionLocal() as db:
+            setting, config = _alert_config(db)
+            if not _alert_enabled(config, account, target):
+                return
+            if ready:
+                if not config.get("expected") or config.get("fault"):
+                    config.update(expected=True, fault="")
+                    setting.value = config
+            elif config.get("expected"):
+                code = ("worker_exit" if whatsapp_central.exit_code() is not None else
+                        "connection_error" if _state["connection"] in ("error","offline") else
+                        "heartbeat_lost" if not _state["key"] or not _active() else "")
+                if code and not config.get("fault"):
+                    _record_alert(db, account, target, code, now)
+                    config["fault"] = code
+                    setting.value = config
+            db.commit()
+            # An outage is recorded even without a working channel. Send only after recovery.
+            if not ready or target not in _authorized_contacts() or len(_jobs) >= 100:
+                return
+            if now-float(config.get("last_dispatch",0)) < ALERT_INTERVAL:
+                return
+            event = db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target,status="pending").order_by(
+                        WhatsAppPilotAlert.id).first()
+            if not event:
+                return
+            job_id = secrets.token_hex(16)
+            stamp = datetime.utcfromtimestamp(event.created_at).strftime("%Y-%m-%d %H:%M UTC")
+            text = "[ALERTA PHYGITAL] " + ALERT_CODES[event.code] + " Detectado: " + stamp + ". Revisa el panel de WhatsApp en Phygital."
+            row = {"id":job_id,"direction":"outbound","recipient":target,"text":text,"status":"queued","at":now}
+            db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=target,text=text,status="queued",at=now))
+            event.status="queued"
+            event.job_key=job_id
+            config["last_dispatch"]=now
+            setting.value=config
+            db.commit()
+            _jobs[job_id]=row
+
+def start_alert_monitor():
+    global _alert_thread
+    if _alert_thread and _alert_thread.is_alive():
+        return
+    _alert_stop.clear()
+    def loop():
+        while not _alert_stop.wait(15):
+            try:
+                _monitor_alerts()
+            except Exception:
+                logging.getLogger(__name__).warning("WhatsApp alert monitor unavailable")
+    _alert_thread=threading.Thread(target=loop,name="whatsapp-pilot-alerts",daemon=True)
+    _alert_thread.start()
+
+def stop_alert_monitor():
+    _alert_stop.set()
+
+def _manual_stop_alerts():
+    with SessionLocal() as db:
+        setting, config = _alert_config(db)
+        if setting and config.get("expected"):
+            config.update(expected=False,fault="")
+            setting.value=config
+            db.commit()
+
+class AlertConfig(BaseModel):
+    enabled: bool
+
+@router.get("/alerts")
+def alert_status(_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock, SessionLocal() as db:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        _,config=_alert_config(db)
+        rows=db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target).order_by(
+            WhatsAppPilotAlert.id.desc()).limit(15).all()
+        return {"enabled":_alert_enabled(config,account,target),"recipient":target,
+                "events":[{"code":r.code,"description":ALERT_CODES.get(r.code,r.code),"status":r.status,"at":r.created_at} for r in rows]}
+
+@router.put("/alerts")
+def configure_alerts(data: AlertConfig, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock, SessionLocal() as db:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        if data.enabled and (not _active() or _state["connection"]!="ready" or _state["bot"]!=account
+                             or target not in _authorized_contacts()):
+            raise HTTPException(409,"Vincula y autoriza WhatsApp antes de activar las alertas")
+        setting, config=_alert_config(db)
+        if setting is None:
+            setting=GlobalSetting(key=ALERT_KEY)
+            db.add(setting)
+        if not data.enabled:
+            db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target,status="pending").update(
+                {"status":"cancelled"},synchronize_session=False)
+            for job_id,row in list(_jobs.items()):
+                if row["status"]=="queued" and db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=job_id).first():
+                    saved=db.query(WhatsAppPilotMessage).filter_by(account=account,direction="outbound",message_key=job_id).one()
+                    saved.status="unconfirmed"
+                    db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=job_id).update({"status":"cancelled"},synchronize_session=False)
+                    _jobs.pop(job_id,None)
+        setting.value={"enabled":data.enabled,"account":account,"recipient":target,"expected":data.enabled,
+                       "fault":"","last_dispatch":config.get("last_dispatch",0)}
+        db.commit()
+    return alert_status(None)
+
+
 def _message_dict(row):
     return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
             "recipient": row.recipient, "text": row.text, "status": row.status, "at": row.at}
@@ -154,20 +297,31 @@ def _save_message(row):
     return True
 
 def _save_status(row, status):
+    account = _account()
     with SessionLocal() as db:
-        saved = db.query(WhatsAppPilotMessage).filter_by(account=_account(), direction="outbound",
+        saved = db.query(WhatsAppPilotMessage).filter_by(account=account, direction="outbound",
                     message_key=row["id"]).one()
         saved.status = status
+        alert=db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=row['id']).first()
+        if alert:
+            alert.status=status
+        elif status == 'unconfirmed':
+            _,config=_alert_config(db)
+            target=_phone(os.getenv('PHYGITAL_TEST_PHONE'))
+            if _alert_enabled(config,account,target):
+                _record_alert(db,account,target,'send_failed',time.time())
         db.commit()
     row["status"] = status
 
 def _interrupt_jobs():
+    account = _account()
     # Never replay uncertain sends after a stop, crash or new deployment.
     with SessionLocal() as db:
         db.query(WhatsAppPilotMessage).filter(
-            WhatsAppPilotMessage.account == _account(),
+            WhatsAppPilotMessage.account == account,
             WhatsAppPilotMessage.status.in_(("queued", "dispatching"))
         ).update({"status":"unconfirmed"}, synchronize_session=False)
+        db.query(WhatsAppPilotAlert).filter(WhatsAppPilotAlert.account==account,WhatsAppPilotAlert.status.in_(("queued","dispatching"))).update({"status":"unconfirmed"},synchronize_session=False)
         db.commit()
     _jobs.clear()
 
@@ -201,7 +355,7 @@ def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
             query = query.filter(WhatsAppPilotMessage.id < before)
         rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
         page = rows[:100]
-        return {"account": account, "messages":[_message_dict(row) for row in reversed(page)],
+        return {"account": account, "revision": _history_revision(db,account), "messages":[_message_dict(row) for row in reversed(page)],
                 "next_before":page[-1].id if len(rows)>100 else None}
 
 def _configured():
@@ -263,6 +417,68 @@ class DirectoryContact(BaseModel):
     company: str = Field(default="", max_length=160)
     notes: str = Field(default="", max_length=1000)
 
+class DeleteConfirmation(BaseModel):
+    confirmation: str = Field(max_length=32)
+
+class HistoryDeletion(DeleteConfirmation):
+    account: str = Field(min_length=10,max_length=32)
+    recipient: str = Field(default="",max_length=32)
+    cursor: int | None = Field(default=None,gt=0)
+
+def _confirm_delete(data):
+    if data.confirmation != "ELIMINAR":
+        raise HTTPException(422,"Escribe ELIMINAR para confirmar")
+
+def _history_revision(db, account):
+    setting=db.get(GlobalSetting,"wa_history_revision_"+account)
+    return (setting.value or {}).get("revision","") if setting else ""
+
+@router.post("/history/delete")
+def delete_history(data: HistoryDeletion, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        if data.account != account:
+            raise HTTPException(409,"La cuenta cambió; actualiza el panel")
+        if data.cursor is not None and not data.recipient:
+            raise HTTPException(422,"Selecciona la conversación del mensaje")
+        number=_phone(data.recipient)
+        if data.recipient and not re.fullmatch(r"[1-9][0-9]{9,14}",number):
+            raise HTTPException(422,"Número inválido")
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotMessage).filter_by(account=account)
+            if number:
+                query=query.filter_by(recipient=number)
+            if data.cursor is not None:
+                query=query.filter_by(id=data.cursor)
+            if query.filter(WhatsAppPilotMessage.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay mensajes pendientes; espera a que terminen antes de eliminar")
+            deleted=query.delete(synchronize_session=False)
+            key="wa_history_revision_"+account
+            setting=db.get(GlobalSetting,key)
+            if setting is None:
+                setting=GlobalSetting(key=key)
+                db.add(setting)
+            setting.value={"revision":secrets.token_hex(16)}
+            db.commit()
+            return {"deleted":deleted,"revision":setting.value["revision"]}
+
+@router.post("/alerts/delete-history")
+def delete_alert_history(data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        account=_account()
+        target=_phone(os.getenv("PHYGITAL_TEST_PHONE"))
+        with SessionLocal() as db:
+            query=db.query(WhatsAppPilotAlert).filter_by(account=account,recipient=target)
+            if query.filter(WhatsAppPilotAlert.status.in_(("queued","dispatching"))).first():
+                raise HTTPException(409,"Hay alertas en envío; inténtalo después")
+            deleted=query.delete(synchronize_session=False)
+            db.commit()
+            return {"deleted":deleted}
+
 class DirectoryActive(BaseModel):
     active: bool
 
@@ -297,7 +513,7 @@ def _write_directory_row(row):
         if setting is None:
             setting = GlobalSetting(key=DIRECTORY_KEY)
             db.add(setting)
-        setting.value = {"contacts":list(existing.values())}
+        setting.value = {**(setting.value or {}), "contacts":list(existing.values()), "excluded":[n for n in (setting.value or {}).get("excluded",[]) if n != row["phone"]]}
         db.commit()
 
 def _manual_contact(data):
@@ -355,6 +571,34 @@ def set_directory_contact_active(number: str, data: DirectoryActive, _=Depends(r
         _write_directory_row({**row,"active":data.active})
         _enrolled.pop(number,None)
         return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.post("/directory/contact/{number}/delete")
+def delete_directory_contact(number: str, data: DeleteConfirmation, _=Depends(require_super_admin)):
+    _require_enabled()
+    _confirm_delete(data)
+    with _lock:
+        if number == _phone(os.getenv("PHYGITAL_TEST_PHONE")):
+            raise HTTPException(409,"El número de prueba está reservado por la configuración del sistema")
+        current=next((c for c in _directory(include_inactive=True) if c["phone"]==number),None)
+        if not current:
+            raise HTTPException(404,"Contacto no encontrado")
+        if any(row["recipient"]==number for row in _jobs.values()):
+            raise HTTPException(409,"Hay envíos pendientes para este contacto")
+        with SessionLocal() as db:
+            setting=db.get(GlobalSetting,DIRECTORY_KEY)
+            if setting is None:
+                setting=GlobalSetting(key=DIRECTORY_KEY)
+                db.add(setting)
+            value=dict(setting.value or {})
+            value["contacts"]=[r for r in value.get("contacts",[]) if r["phone"]!=number]
+            # A synced contact belongs to the shared core directory; remove it from
+            # this workspace without deleting records used by other modules.
+            if current["id"]>0:
+                value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
+            setting.value=value
+            db.commit()
+        _enrolled.pop(number,None)
+        return {"deleted":True,"history_preserved":True}
 
 @router.get("/directory/export")
 def directory_export(_=Depends(require_super_admin)):
@@ -479,8 +723,9 @@ def start(_=Depends(require_super_admin)):
 
 @router.post("/stop")
 def stop(_=Depends(require_super_admin)):
-    whatsapp_central.stop()
     with _lock:
+        _manual_stop_alerts()
+        whatsapp_central.stop()
         _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0, bot="", pending_account="", approval_id="")
         _interrupt_jobs(); _enrolled.clear()
     return {"stopped": True}

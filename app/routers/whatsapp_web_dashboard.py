@@ -63,7 +63,9 @@ JS = r"""
   quick.onchange=()=>{if(quick.value)input.value=quick.value;quick.value='';input.focus()};
   const mode=el('p','Modo manual · Bot automático pendiente de integración');
   const older=el('button','Cargar mensajes anteriores');older.hidden=true;
-  chat.append(chatTitle,contactLabel,mode,older,transcript,quick,input,send);
+  const deleteConversation=el('button','Eliminar historial de este contacto'), deleteAllHistory=el('button','Eliminar todos los historiales de esta cuenta');
+  const deletionStatus=el('p');deletionStatus.setAttribute('role','status');
+  chat.append(chatTitle,contactLabel,mode,deleteConversation,older,transcript,quick,input,send,deletionStatus);
   const list=el('section');list.className='card';list.style.cssText='border:1px solid var(--ps-line,#2b587f);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0';
   const newChat=el('button','+ Nueva conversación');newChat.disabled=true;
   const search=el('input');search.placeholder='Buscar contacto';search.setAttribute('aria-label','Buscar contacto autorizado');search.style.cssText='width:100%;box-sizing:border-box;padding:9px';
@@ -71,7 +73,7 @@ JS = r"""
   const filter=el('select');filter.setAttribute('aria-label','Filtro de conversaciones');
   for(const label of ['Todas','Pendientes de respuesta']){const option=el('option',label);option.value=label;filter.append(option)}
   let activeRecipient='', currentMessages=[], contacts=[], connected=false, sending=false;
-  let historyRows=[], historyFor='', nextBefore=null, historyLoading=false;
+  let historyRows=[], historyFor='', nextBefore=null, historyLoading=false, historyRevision='', historyGeneration=0, deletingHistory=false;
   const canSend=()=>connected&&contacts.some(c=>c.phone===activeRecipient&&c.can_send);
   function contactTitle(c){return [c.name,c.company,c.store,c.position].filter(Boolean).join(' · ')}
   function selectContact(phone){
@@ -184,7 +186,20 @@ JS = r"""
       await loadManaged();await loadDirectory();await refresh();
      }catch(e){manageStatus.textContent=e.message}finally{contactBusy=false;renderManaged()}
     };
-    item.append(title,state,edit,toggle);return item;
+    const remove=el('button','Eliminar del directorio');remove.className='danger';remove.disabled=contactBusy||c.phone===protectedPhone;
+    remove.onclick=async()=>{
+     if(contactBusy)return;
+     const confirmation=window.prompt('Eliminar '+c.name+' del directorio de WhatsApp. Se conservará su historial y los datos de otros módulos. Escribe ELIMINAR.');
+     if(confirmation!=='ELIMINAR')return;
+     contactBusy=true;renderManaged();
+     try{
+      await api('pilot/directory/contact/'+encodeURIComponent(c.phone)+'/delete','POST',{confirmation});
+      manageStatus.textContent='Contacto eliminado del directorio de WhatsApp; historial conservado.';
+      if(editingPhone===c.phone)editor.hidden=true;
+      await loadManaged();await loadDirectory();await refresh();
+     }catch(e){manageStatus.textContent=e.message}finally{contactBusy=false;renderManaged()}
+    };
+    item.append(title,state,edit,toggle,remove);return item;
    }),...(rows.length?[]:[el('p','Sin contactos coincidentes')]));
   }
   async function loadManaged(){const d=await api('pilot/directory/manage');managedRows=d.contacts||[];protectedPhone=d.protected_phone||'';renderManaged()}
@@ -222,8 +237,43 @@ JS = r"""
    }catch(e){uploadStatus.textContent=e.message}finally{exportDirectory.disabled=false}
   };
   directoryPanel.append(directoryTitle,el('p','Encabezados: Número, Tienda, Puesto, Nombre, Notas. Máximo 2 MB. Las notas son opcionales.'),download,file,upload,exportDirectory,uploadStatus);
-  list.append(newChat,newContact,search,filter,contactsList,manage,directoryPanel,el('p','Historial guardado en PostgreSQL; sin envíos masivos.'));
-  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection);
+  deleteAllHistory.className='danger';list.append(newChat,newContact,search,filter,contactsList,manage,directoryPanel,deleteAllHistory,el('p','Historial guardado en PostgreSQL; sin envíos masivos.'));
+  const alerts=el('details'),alertsTitle=el('summary','Alertas de funcionamiento');alertsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';
+  const alertInfo=el('p','Alertas únicamente al número de prueba. Si el puente se desconecta, los avisos quedan pendientes hasta recuperar la conexión. No confirma entrega ni lectura.');
+  const alertTarget=el('p','Consultando configuración...'),alertToggle=el('button','Activar alertas'),alertRefresh=el('button','Actualizar alertas'),alertList=el('div'),alertFeedback=el('p');
+  let alertsEnabled=false,alertBusy=false,alertAt=0;
+  alertToggle.disabled=true;alertList.style.cssText='display:grid;gap:8px;max-height:36vh;overflow:auto';alertFeedback.setAttribute('role','status');
+  function drawAlerts(d){
+   alertsEnabled=Boolean(d.enabled);alertTarget.textContent='Número de prueba: +'+d.recipient+' · '+(alertsEnabled?'Alertas activadas':'Alertas desactivadas');
+   alertToggle.textContent=alertsEnabled?'Desactivar alertas':'Activar alertas';alertToggle.disabled=alertBusy||(!alertsEnabled&&!connected);
+   const labels={pending:'Pendiente de conexión',queued:'En cola',dispatching:'Enviando',accepted_by_client:'Aceptada por WhatsApp',unconfirmed:'Sin confirmar',cancelled:'Cancelada'};
+   alertList.replaceChildren(...(d.events||[]).map(e=>{const box=el('div');box.className='card';box.style.cssText='margin:0;padding:8px';box.append(el('strong',e.description),el('p',new Date(e.at*1000).toLocaleString()+' · '+(labels[e.status]||e.status)));return box}));
+   if(!d.events?.length)alertList.append(el('p','No hay alertas registradas.'));
+  }
+  async function loadAlerts(){
+   if(alertBusy||panel!==container)return;
+   alertAt=Date.now();
+   try{const d=await api('pilot/alerts');if(panel===container)drawAlerts(d)}catch(e){alertFeedback.textContent=e.message;alertToggle.disabled=true}
+  }
+  alertRefresh.onclick=loadAlerts;
+  alerts.ontoggle=()=>{if(alerts.open)loadAlerts()};
+  alertToggle.onclick=async()=>{
+   if(alertBusy||(!alertsEnabled&&!connected))return;
+   if(!alertsEnabled&&!window.confirm('¿Activar avisos automáticos al número de prueba autorizado?'))return;
+   alertBusy=true;alertToggle.disabled=true;
+   try{const d=await api('pilot/alerts','PUT',{enabled:!alertsEnabled});if(panel===container){drawAlerts(d);alertFeedback.textContent='Configuración guardada.'}}
+   catch(e){alertFeedback.textContent=e.message}finally{alertBusy=false;alertToggle.disabled=!alertsEnabled&&!connected}
+  };
+  const deleteAlerts=el('button','Eliminar registro de alertas');deleteAlerts.className='danger';
+  deleteAlerts.onclick=async()=>{
+   if(alertBusy)return;const confirmation=window.prompt('Eliminar las alertas guardadas de esta cuenta, incluidas las pendientes. No elimina los mensajes de las conversaciones. Escribe ELIMINAR.');
+   if(confirmation!=='ELIMINAR')return;
+   alertBusy=true;deleteAlerts.disabled=true;
+   try{const d=await api('pilot/alerts/delete-history','POST',{confirmation});alertFeedback.textContent='Alertas eliminadas: '+d.deleted}
+   catch(e){alertFeedback.textContent=e.message}finally{alertBusy=false;deleteAlerts.disabled=false;await loadAlerts()}
+  };
+  alerts.append(alertsTitle,alertInfo,alertTarget,alertToggle,alertRefresh,deleteAlerts,alertFeedback,alertList);
+  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection,alerts);
   const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start';
   const scopedStyle=el('style');scopedStyle.textContent='#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(230px,1fr) minmax(0,2.2fr)!important}@media(max-width:1100px){#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(0,1fr)!important}}#phygitalWhatsAppWorkspace [hidden]{display:none!important}#phygitalWhatsAppWorkspace p{margin:4px 0}#phygitalWhatsAppWorkspace h2,#phygitalWhatsAppWorkspace h3{margin:4px 0 8px}';layout.className='wa-layout';
   const right=el('div');right.append(editor,form,chat);
@@ -235,14 +285,33 @@ JS = r"""
   document.querySelectorAll('.ps-side .nav button').forEach(b=>b.classList.remove('ps-active'));
   button?.classList.add('ps-active');button?.setAttribute('aria-current','page');
   observer=new MutationObserver(()=>{if(panel===container&&!host.contains(container))close()});observer.observe(host,{childList:true});
-  function resetHistory(){historyRows=[];historyFor='';nextBefore=null;lastTranscript='';older.hidden=true}
+  function resetHistory(){historyGeneration++;historyRows=[];historyFor='';historyRevision='';nextBefore=null;lastTranscript='';older.hidden=true}
+  async function removeHistory(recipient='',cursor=null){
+   if(deletingHistory||sending||!viewAccount)return;
+   const account=viewAccount;
+   const scope=cursor?'este mensaje':recipient?'todo el historial del contacto seleccionado':'TODOS los historiales de la cuenta +'+account;
+   const confirmation=window.prompt('Eliminar definitivamente '+scope+' en Phygital. No se borrará de WhatsApp. Escribe ELIMINAR.');
+   if(confirmation!=='ELIMINAR')return;
+   deletingHistory=true;deleteConversation.disabled=true;deleteAllHistory.disabled=true;
+   try{
+    const d=await api('pilot/history/delete','POST',{account,recipient,cursor,confirmation});
+    if(panel!==container)return;
+    resetHistory();renderChat();deletionStatus.textContent='Mensajes eliminados: '+d.deleted;
+    await refresh();
+   }catch(e){deletionStatus.textContent=e.message}
+   finally{deletingHistory=false;deleteConversation.disabled=!activeRecipient;deleteAllHistory.disabled=!viewAccount}
+  }
+  deleteConversation.className='danger';deleteConversation.onclick=()=>removeHistory(activeRecipient);
+  deleteAllHistory.onclick=()=>removeHistory();
   function showHistoryError(e){if(panel===container)status.textContent='Historial: '+e.message}
   async function loadHistory(before=0){
    if(historyLoading||!activeRecipient||panel!==container)return;
-   const target=activeRecipient,accountAtRequest=viewAccount;historyLoading=true;older.disabled=true;
+   const target=activeRecipient,accountAtRequest=viewAccount,generation=historyGeneration;historyLoading=true;older.disabled=true;
    try{
     const d=await api('pilot/history?recipient='+encodeURIComponent(target)+'&before='+before);
-    if(panel!==container||target!==activeRecipient||accountAtRequest!==viewAccount||d.account!==viewAccount)return;
+    if(panel!==container||target!==activeRecipient||accountAtRequest!==viewAccount||d.account!==viewAccount||generation!==historyGeneration)return;
+    if(historyFor===target&&historyRevision!==(d.revision||'')){resetHistory();renderChat();if(before)return}
+    historyRevision=d.revision||'';
     const rows=d.messages||[];
     if(historyFor!==target){historyRows=[];historyFor=target}
     const byCursor=new Map(historyRows.map(m=>[m.cursor,m]));
@@ -260,6 +329,7 @@ JS = r"""
     chatTitle.textContent=selected?selected.name:'Conversación de prueba';
     send.disabled=!canSend()||sending;input.disabled=!canSend();quick.disabled=!canSend();
     mode.textContent=canSend()?'Modo manual · Historial guardado':'Historial disponible · Habilita el contacto y conecta WhatsApp para enviar';
+    deleteConversation.disabled=deletingHistory||sending||!activeRecipient;deleteAllHistory.disabled=deletingHistory||sending||!viewAccount;
     const messages=historyFor===activeRecipient?historyRows:[];
     const fingerprint=JSON.stringify([activeRecipient,messages]);
     if(fingerprint!==lastTranscript){
@@ -268,7 +338,7 @@ JS = r"""
       const bubble=el('div');const outgoing=m.direction==='outbound';
       bubble.style.cssText='align-self:'+(outgoing?'flex-end':'flex-start')+';max-width:85%;background:'+(outgoing?'#0d4939':'#122d49')+';color:#eef6ff'+';border-radius:12px;padding:10px 12px;overflow-wrap:anywhere;white-space:pre-wrap';
       const meta=el('small',(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString());meta.style.cssText='display:block;color:#b7d4e4;margin-top:5px';
-      bubble.append(el('div',m.text),meta);return bubble;
+      const remove=el('button','Eliminar mensaje');remove.className='danger';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text),meta,remove);return bubble;
      });
      transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes de prueba.')]));
      lastTranscript=fingerprint;transcript.scrollTop=transcript.scrollHeight;
@@ -286,6 +356,7 @@ JS = r"""
     start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];
     if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
+    if(alerts.open&&Date.now()-alertAt>=15000)await loadAlerts();
     connectionChip.textContent=connected?'● Conectado':({qr:'Escanea el QR',approval_pending:'Autorización pendiente',initializing:'Iniciando',error:'Error de conexión',disabled:'Deshabilitado'}[d.connection]||'Desconectado');connectionChip.style.color=connected?'#79f0b3':'#f2b940';
     updateList();renderChat();if(activeRecipient)await loadHistory();heading.textContent='WhatsApp Business';if(!connected)settings.open=true;
     qr.style.cssText='width:240px;max-width:100%;align-self:center;background:white;padding:8px';qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');

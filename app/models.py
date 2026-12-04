@@ -280,3 +280,14 @@ class WhatsAppPilotAccount(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     phone: Mapped[str] = mapped_column(String(32))
     approved_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class WhatsAppPilotAlert(Base):
+    __tablename__ = 'whatsapp_pilot_alerts'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account: Mapped[str] = mapped_column(String(32), index=True)
+    recipient: Mapped[str] = mapped_column(String(32))
+    code: Mapped[str] = mapped_column(String(64), index=True)
+    status: Mapped[str] = mapped_column(String(32), default='pending')
+    created_at: Mapped[float] = mapped_column(Float)
+    job_key: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)

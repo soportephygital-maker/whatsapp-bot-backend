@@ -30,6 +30,8 @@ let connection = 'initializing';
 let qr = '';
 let account = '';
 let recipient = '';
+let expectedBot = '';
+let serverReady = false;
 let busy = false;
 let stopping = false;
 let diagnostic = 'starting';
@@ -65,7 +67,11 @@ async function api(route, body) {
 
  if (r.status === 401 || r.status === 403) {
   stopping = true;
-  console.error('[wa] Piloto no autorizado:', r.status);
+  console.error('[wa] Piloto no autorizado:', r.status, 'ruta:', route);
+  if (route === 'status') {
+   console.error('[wa] Cuenta coincide con configuracion:', Boolean(expectedBot && account === expectedBot));
+  }
+  serverReady = false;
   await client.destroy().catch(() => {});
   process.exitCode = 1;
   throw Error('Piloto no autorizado');
@@ -134,7 +140,8 @@ client.on('ready', () => {
  connection = 'ready';
  diagnostic = 'ready';
 
- console.log('[wa] WhatsApp conectado');
+ serverReady = false;
+ console.log('[wa] WhatsApp conectado; validacion de cuenta pendiente');
 
 });
 
@@ -160,7 +167,7 @@ client.on('message', async m => {
 
  console.log('[wa] Evento de mensaje recibido');
 
- if (stopping || connection !== 'ready') {
+ if (stopping || connection !== 'ready' || !serverReady) {
   console.log('[wa] Conexion no disponible');
   return;
  }
@@ -262,16 +269,15 @@ async function tick() {
 
  try {
 
-  const state = await api('status', {
-   connection,
-   qr,
-   account,
-   diagnostic
-  });
+  const reported = {connection, qr, account, diagnostic};
+  const state = await api('status', reported);
 
   recipient = phone(state.recipient);
-
-  if (connection !== 'ready') return;
+  expectedBot = phone(state.bot);
+  const wasReady = serverReady;
+  serverReady = reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
+  if (connection !== 'ready' || !serverReady) return;
+  if (!wasReady) console.log('[wa] Cuenta validada por servidor');
 
   const {job} = await api('poll', {});
 
@@ -351,6 +357,7 @@ client.on('loading_screen', () => {
 
 });
 
+console.log('[wa] Worker UI 173 iniciado');
 client.initialize().catch(err => {
 
  connection = 'error';

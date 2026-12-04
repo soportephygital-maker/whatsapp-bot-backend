@@ -25,7 +25,7 @@ app.include_router(phygital_agent.router)
 app.include_router(phygital_agent.ui_router)
 _agent_original_html = dashboard_email_milestone_patch._html
 def _agent_html():
-    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js" defer></script></body>')
+    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js?v=2026.12.04-168" defer></script></body>')
 dashboard_email_milestone_patch._html = _agent_html
 app.include_router(super_admin.router)
 app.include_router(super_admin_email_pause.router)
@@ -194,7 +194,7 @@ def startup():
 def health():
     return {
         'status': 'ok',
-        'phygital_release': '8.4',
+        'phygital_release': '8.5',
         'environment': settings.environment,
         'primary_transport': 'android_notification',
         'dashboard_ui': dashboard_email_milestone_patch.UI_VERSION,

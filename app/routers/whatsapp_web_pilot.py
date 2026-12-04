@@ -40,12 +40,12 @@ DIRECTORY_KEY = "whatsapp_pilot_directory_v1"
 DIRECTORY_HEADERS = ("numero", "tienda", "puesto", "nombre", "notas")
 MAX_DIRECTORY = 2000
 
-def _directory():
+def _directory(include_inactive=False):
     with SessionLocal() as db:
-        rows = db.query(Contact).filter(Contact.is_active.is_(True)).order_by(Contact.id).all()
+        rows = db.query(Contact).order_by(Contact.id).all()
         bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
         contacts = {_phone(c.phone): {"id": c.id, "phone": _phone(c.phone), "name": c.display_name or "Contacto",
-                    "store": "", "position": "", "notes": ""} for c in rows
+                    "store": "", "position": "", "notes": "", "company": "", "active": bool(c.is_active)} for c in rows
                     if re.fullmatch(r"52[0-9]{10}", _phone(c.phone)) and _phone(c.phone) != bot}
         setting = db.get(GlobalSetting, DIRECTORY_KEY)
         for row in ((setting.value or {}).get("contacts", []) if setting else []):
@@ -53,8 +53,10 @@ def _directory():
             if number == bot:
                 continue
             previous = contacts.get(number)
-            contacts[number] = {**row, "id": previous["id"] if previous else -int(number)}
-        return sorted(contacts.values(), key=lambda row: (row["name"].casefold(), row["phone"]))
+            contacts[number] = {**row, "id": previous["id"] if previous else -int(number),
+                                "company": row.get("company", ""),
+                                "active": bool(row.get("active", True)) and (previous is None or previous["active"])}
+        return sorted((c for c in contacts.values() if include_inactive or c["active"]), key=lambda row: (row["name"].casefold(), row["phone"]))
 
 def _parse_directory(payload):
     try:
@@ -64,10 +66,10 @@ def _parse_directory(payload):
         wb = load_workbook(BytesIO(payload), read_only=True, data_only=False, keep_links=False)
         try:
             ws = wb["Directorio"] if "Directorio" in wb.sheetnames else wb.active
-            rows = ws.iter_rows(max_col=5, values_only=False)
+            rows = ws.iter_rows(max_col=6, values_only=False)
             header = next(rows, ())
             normalized = tuple(str(c.value or "").strip().lower().replace("ú", "u") for c in header)
-            if normalized != DIRECTORY_HEADERS:
+            if normalized[:5] != DIRECTORY_HEADERS or normalized[5:] not in (("",), ("empresa",)):
                 raise ValueError("Encabezados requeridos: Número, Tienda, Puesto, Nombre, Notas")
             result = {}
             bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
@@ -78,7 +80,7 @@ def _parse_directory(payload):
                     continue
                 if any(c.data_type == "f" for c in cells):
                     raise ValueError(f"Fila {line}: no se admiten fórmulas")
-                number, store, position, name, notes = [str(c.value if c.value is not None else "").strip() for c in cells]
+                number, store, position, name, notes, company = [str(c.value if c.value is not None else "").strip() for c in cells]
                 if not re.fullmatch(r"[+0-9 ()-]+", number):
                     raise ValueError(f"Fila {line}: número inválido")
                 number = _phone(number)
@@ -88,9 +90,11 @@ def _parse_directory(payload):
                     raise ValueError(f"Fila {line}: número duplicado")
                 if not all((store, position, name)):
                     raise ValueError(f"Fila {line}: tienda, puesto y nombre son obligatorios")
-                if any(len(x) > n for x,n in [(store,160),(position,160),(name,160),(notes,1000)]):
+                if any(len(x) > n for x,n in [(store,160),(position,160),(name,160),(notes,1000),(company,160)]):
                     raise ValueError(f"Fila {line}: campo demasiado largo")
                 result[number] = {"phone":number,"store":store,"position":position,"name":name,"notes":notes}
+                if company:
+                    result[number]["company"] = company
             if not result:
                 raise ValueError("El archivo no contiene contactos")
             return list(result.values())
@@ -231,6 +235,17 @@ class Outbound(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     recipient: str = Field(default="", max_length=32)
 
+class DirectoryContact(BaseModel):
+    phone: str = Field(min_length=10, max_length=32)
+    name: str = Field(min_length=1, max_length=160)
+    store: str = Field(min_length=1, max_length=160)
+    position: str = Field(min_length=1, max_length=160)
+    company: str = Field(default="", max_length=160)
+    notes: str = Field(default="", max_length=1000)
+
+class DirectoryActive(BaseModel):
+    active: bool
+
 class Enroll(BaseModel):
     contact_id: int
     consent_confirmed: bool = False
@@ -251,6 +266,105 @@ def status(_=Depends(require_super_admin)):
 def directory(_=Depends(require_super_admin)):
     _require_enabled()
     return {"contacts": _directory()}
+
+def _write_directory_row(row):
+    with SessionLocal() as db:
+        setting = db.get(GlobalSetting, DIRECTORY_KEY)
+        existing = {r["phone"]:r for r in ((setting.value or {}).get("contacts", []) if setting else [])}
+        existing[row["phone"]] = row
+        if len(existing) > MAX_DIRECTORY:
+            raise HTTPException(422, "Máximo 2000 contactos administrados")
+        if setting is None:
+            setting = GlobalSetting(key=DIRECTORY_KEY)
+            db.add(setting)
+        setting.value = {"contacts":list(existing.values())}
+        db.commit()
+
+def _manual_contact(data):
+    if not re.fullmatch(r"[+0-9 ()-]+", data.phone):
+        raise HTTPException(422, "Número inválido")
+    number = _phone(data.phone)
+    if not re.fullmatch(r"52[0-9]{10}", number) or number == _account():
+        raise HTTPException(422, "Número mexicano inválido o cuenta propia")
+    row = {key: value.strip() for key, value in data.model_dump().items()}
+    row["phone"] = number
+    if not all(row[key] for key in ("name", "store", "position")):
+        raise HTTPException(422, "Nombre, tienda y puesto son obligatorios")
+    return row
+
+@router.get("/directory/manage")
+def directory_manage(_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        return {"contacts": _directory(include_inactive=True), "protected_phone": _phone(os.getenv("PHYGITAL_TEST_PHONE"))}
+
+@router.post("/directory/contact")
+def create_directory_contact(data: DirectoryContact, _=Depends(require_super_admin)):
+    _require_enabled()
+    row = _manual_contact(data)
+    with _lock:
+        if any(c["phone"] == row["phone"] for c in _directory(include_inactive=True)):
+            raise HTTPException(409, "El número ya existe; utiliza Editar contacto")
+        _write_directory_row({**row, "active":True})
+        contact = next(c for c in _directory() if c["phone"] == row["phone"])
+        return {"contact":contact}
+
+@router.put("/directory/contact/{number}")
+def edit_directory_contact(number: str, data: DirectoryContact, _=Depends(require_super_admin)):
+    _require_enabled()
+    row = _manual_contact(data)
+    if number != row["phone"]:
+        raise HTTPException(422, "El número identifica el historial; registra otro contacto para cambiarlo")
+    with _lock:
+        current = next((c for c in _directory(include_inactive=True) if c["phone"] == number), None)
+        if not current:
+            raise HTTPException(404, "Contacto no encontrado")
+        _write_directory_row({**row, "active":current["active"]})
+        return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.put("/directory/contact/{number}/active")
+def set_directory_contact_active(number: str, data: DirectoryActive, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        current = next((c for c in _directory(include_inactive=True) if c["phone"] == number), None)
+        if not current:
+            raise HTTPException(404, "Contacto no encontrado")
+        if number == _phone(os.getenv("PHYGITAL_TEST_PHONE")):
+            raise HTTPException(409, "El contacto de prueba configurado no se modifica desde este control")
+        row = {key:current.get(key, "") for key in ("phone","name","store","position","company","notes")}
+        _write_directory_row({**row,"active":data.active})
+        _enrolled.pop(number,None)
+        return {"contact":next(c for c in _directory(include_inactive=True) if c["phone"] == number)}
+
+@router.get("/directory/export")
+def directory_export(_=Depends(require_super_admin)):
+    _require_enabled()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Directorio"
+    ws.append(["Número", "Tienda", "Puesto", "Nombre", "Notas", "Empresa"])
+    with _lock:
+        rows = _directory()
+    for row in rows:
+        ws.append([str(row.get(k,"")) for k in ("phone","store","position","name","notes","company")])
+        for cell in ws[ws.max_row]:
+            cell.data_type = "s"
+        ws.cell(ws.max_row,1).number_format = "@"
+    for cell in ws[1]:
+        cell.fill = PatternFill("solid", fgColor="176C50")
+        cell.font = Font(bold=True,color="FFFFFF")
+    for col,width in zip("ABCDEF",(21,32,28,34,60,32)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+    guide = wb.create_sheet("Instrucciones")
+    guide.append(["Exportación de contactos activos. Completa tienda y puesto si faltan antes de importar."])
+    guide.column_dimensions["A"].width = 100
+    payload = BytesIO()
+    wb.save(payload)
+    wb.close()
+    return Response(payload.getvalue(),media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Directorio_Phygital_Actual.xlsx"', "Cache-Control":"no-store"})
 
 @router.get("/directory/template")
 def directory_template(_=Depends(require_super_admin)):
@@ -295,7 +409,9 @@ async def import_directory(file: UploadFile = File(...), _=Depends(require_super
     with _lock, SessionLocal() as db:
         setting = db.get(GlobalSetting, DIRECTORY_KEY)
         existing = {r["phone"]:r for r in ((setting.value or {}).get("contacts", []) if setting else [])}
-        existing.update({r["phone"]:r for r in rows})
+        for row in rows:
+            previous = existing.get(row["phone"], {})
+            existing[row["phone"]] = {**previous, **row, "active": previous.get("active", True)}
         if len(existing) > MAX_DIRECTORY:
             raise HTTPException(422, "Máximo 2000 contactos en el directorio importado")
         if setting is None:

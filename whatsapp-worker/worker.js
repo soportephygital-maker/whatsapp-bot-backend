@@ -30,6 +30,7 @@ let connection = 'initializing';
 let qr = '';
 let account = '';
 let recipient = '';
+let authorized = new Set();
 let expectedBot = '';
 let serverReady = false;
 let busy = false;
@@ -172,7 +173,7 @@ client.on('message', async m => {
   return;
  }
 
- if (!recipient) {
+ if (!authorized.size) {
   console.log('[wa] Contacto de prueba no configurado');
   return;
  }
@@ -232,10 +233,10 @@ client.on('message', async m => {
 
   console.log(
    '[wa] Coincide contacto:',
-   sender === recipient
+   authorized.has(sender)
   );
 
-  if (sender !== recipient) {
+  if (!authorized.has(sender)) {
    console.log('[wa] Remitente no autorizado');
    return;
   }
@@ -273,6 +274,7 @@ async function tick() {
   const state = await api('status', reported);
 
   recipient = phone(state.recipient);
+  authorized = new Set((Array.isArray(state.recipients) ? state.recipients : [recipient]).map(phone).filter(n => n && n !== phone(state.bot)));
   expectedBot = phone(state.bot);
   const wasReady = serverReady;
   serverReady = reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
@@ -289,13 +291,13 @@ async function tick() {
   try {
 
    if (
-    phone(job.recipient) !== recipient ||
-    recipient === phone(state.bot)
+    !authorized.has(phone(job.recipient)) ||
+    phone(job.recipient) === phone(state.bot)
    ) {
     throw Error('Destinatario no autorizado');
    }
 
-   const id = await client.getNumberId(recipient);
+   const id = await client.getNumberId(phone(job.recipient));
 
    if (!id) {
     throw Error('Contacto no registrado');
@@ -357,7 +359,7 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 173 iniciado');
+console.log('[wa] Worker UI 175 iniciado');
 client.initialize().catch(err => {
 
  connection = 'error';

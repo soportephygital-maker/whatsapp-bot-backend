@@ -21,9 +21,9 @@ from ..models import AuditLog, GlobalSetting, Message, User
 router = APIRouter(tags=['super-admin'])
 
 SUPER_ADMIN_USERNAME = 'admin'
-SUPER_ADMIN_PASSWORD = '197382'
+SUPER_ADMIN_PASSWORD = os.getenv('PHYGITAL_ADMIN_BOOTSTRAP_PASSWORD')
 MANAGER_USERNAME = 'Zoe Ortiz'
-MANAGER_PASSWORD = '197382'
+MANAGER_PASSWORD = os.getenv('PHYGITAL_MANAGER_BOOTSTRAP_PASSWORD')
 WIPE_CONFIRMATION = 'DESTRUIR INSTANCIA COMPLETA'
 OWNER_ALIAS_KEY = 'owner_display_alias'
 DESTROY_MARKER = Path(os.getenv('PHYGITAL_DESTROY_MARKER', '.phygital_instance_destroyed'))
@@ -60,12 +60,12 @@ def _ensure_core_users(db: Session) -> None:
     for username, password, role in desired:
         user = db.query(User).filter(User.username == username).first()
         if not user:
+            if not password:
+                import secrets
+                password = secrets.token_urlsafe(32)
             db.add(User(username=username, password_hash=hash_password(password), role=role, is_active=True))
             continue
         changed = False
-        if not verify_password(password, user.password_hash):
-            user.password_hash = hash_password(password)
-            changed = True
         if user.role != role:
             user.role = role
             changed = True
@@ -77,7 +77,6 @@ def _ensure_core_users(db: Session) -> None:
     alias = db.get(GlobalSetting, OWNER_ALIAS_KEY)
     if not alias:
         db.add(GlobalSetting(key=OWNER_ALIAS_KEY, value={'alias': MANAGER_USERNAME}, updated_by=None))
-    db.query(AuditLog).filter(AuditLog.username == SUPER_ADMIN_USERNAME).delete(synchronize_session=False)
     db.commit()
 
 

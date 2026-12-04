@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..services import whatsapp_central
 from ..database import SessionLocal
-from ..models import Contact, GlobalSetting, WhatsAppPilotMessage
+from ..models import Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount
+from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
@@ -25,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
 _state = {"key": "", "expires": 0, "heartbeat": 0, "connection": "offline",
-          "diagnostic": "", "qr": "", "qr_at": 0, "recipient": "", "bot": ""}
+          "diagnostic": "", "qr": "", "qr_at": 0, "recipient": "", "bot": "", "pending_account": "", "approval_id": ""}
 _jobs = {}
 _enrolled = {}  # Explicitly opted-in contacts for this pilot session only.
 MAX_CONTACTS = 20
@@ -43,7 +44,7 @@ MAX_DIRECTORY = 2000
 def _directory(include_inactive=False):
     with SessionLocal() as db:
         rows = db.query(Contact).order_by(Contact.id).all()
-        bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+        bot = _account()
         contacts = {_phone(c.phone): {"id": c.id, "phone": _phone(c.phone), "name": c.display_name or "Contacto",
                     "store": "", "position": "", "notes": "", "company": "", "active": bool(c.is_active)} for c in rows
                     if re.fullmatch(r"52[0-9]{10}", _phone(c.phone)) and _phone(c.phone) != bot}
@@ -72,7 +73,7 @@ def _parse_directory(payload):
             if normalized[:5] != DIRECTORY_HEADERS or normalized[5:] not in (("",), ("empresa",)):
                 raise ValueError("Encabezados requeridos: Número, Tienda, Puesto, Nombre, Notas")
             result = {}
-            bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+            bot = _account()
             for line, cells in enumerate(rows, 2):
                 if line > MAX_DIRECTORY + 1:
                     raise ValueError("Máximo 2000 filas por archivo")
@@ -106,6 +107,8 @@ def _parse_directory(payload):
         raise ValueError("No se pudo leer un archivo .xlsx válido") from None
 
 def _authorized_contacts():
+    if not _state["bot"] or _state["connection"] != "ready":
+        return {}
     contacts = {}
     target = _state["recipient"]
     if target and target != _state["bot"]:
@@ -117,7 +120,20 @@ def _authorized_contacts():
     return contacts
 
 def _account():
-    return _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+    # Last approved account is a history namespace, not a worker credential.
+    with SessionLocal() as db:
+        row = db.get(WhatsAppPilotAccount, 1)
+        return row.phone if row else _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+
+def _remember_account(number):
+    with SessionLocal() as db:
+        row = db.get(WhatsAppPilotAccount, 1)
+        if row is None:
+            row = WhatsAppPilotAccount(id=1, phone=number)
+            db.add(row)
+        row.phone = number
+        row.approved_at = datetime.utcnow()
+        db.commit()
 
 def _message_dict(row):
     return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
@@ -179,22 +195,20 @@ def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
     if not re.fullmatch(r"[1-9][0-9]{9,14}", number) or before < 0:
         raise HTTPException(422, "Consulta de historial inválida")
     with SessionLocal() as db:
-        query = db.query(WhatsAppPilotMessage).filter_by(account=_account(), recipient=number)
+        account = _account()
+        query = db.query(WhatsAppPilotMessage).filter_by(account=account, recipient=number)
         if before:
             query = query.filter(WhatsAppPilotMessage.id < before)
         rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
         page = rows[:100]
-        return {"messages":[_message_dict(row) for row in reversed(page)],
+        return {"account": account, "messages":[_message_dict(row) for row in reversed(page)],
                 "next_before":page[-1].id if len(rows)>100 else None}
 
 def _configured():
     target = _phone(os.getenv("PHYGITAL_TEST_PHONE"))
-    bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
     return (os.getenv("PHYGITAL_WEB_TEST_ENABLED") == "1"
             and os.getenv("PHYGITAL_AGENT_ADMIN_SECURED") == "1"
-            and bool(re.fullmatch(r"[1-9][0-9]{9,14}", target))
-            and bool(re.fullmatch(r"[1-9][0-9]{9,14}", bot))
-            and target != bot)
+            and bool(re.fullmatch(r"52[0-9]{10}", target)))
 
 def _require_enabled():
     if not _configured():
@@ -217,7 +231,8 @@ def _snapshot():
             "connection": "error" if exited is not None else (_state["connection"] if active else "offline"),
             "diagnostic": ("worker_exited" if exited is not None else _state["diagnostic"]), "exit_code": exited,
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
-            "recipient": _state["recipient"], "messages": previews, "contacts": contacts, "history_persistent": True,
+            "recipient": _state["recipient"], "account": _account(), "pending_account": _state["pending_account"] if active and exited is None and _state["connection"] == "approval_pending" else "",
+            "approval_id": _state["approval_id"] if active and exited is None and _state["connection"] == "approval_pending" else "", "messages": previews, "contacts": contacts, "history_persistent": True,
             "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
 
 class WorkerStatus(BaseModel):
@@ -225,6 +240,10 @@ class WorkerStatus(BaseModel):
     qr: str = Field(default="", max_length=100000)
     account: str = Field(default="", max_length=32)
     diagnostic: str = Field(default="", max_length=64)
+
+class LinkApproval(BaseModel):
+    account: str = Field(min_length=10, max_length=32)
+    approval_id: str = Field(min_length=1, max_length=64)
 
 class Inbound(BaseModel):
     provider_id: str = Field(min_length=1, max_length=300)
@@ -448,7 +467,7 @@ def start(_=Depends(require_super_admin)):
         _state.update(key=secrets.token_urlsafe(32), expires=time.time()+365*24*3600,
                       heartbeat=0, connection="offline", diagnostic="starting", qr="", qr_at=0,
                       recipient=_phone(os.getenv("PHYGITAL_TEST_PHONE")),
-                      bot=_phone(os.getenv("PHYGITAL_BOT_PHONE")))
+                      bot="", pending_account="", approval_id="")
         _interrupt_jobs(); _enrolled.clear()
         try:
             whatsapp_central.launch(_state["key"])
@@ -461,9 +480,30 @@ def start(_=Depends(require_super_admin)):
 def stop(_=Depends(require_super_admin)):
     whatsapp_central.stop()
     with _lock:
-        _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0)
+        _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0, bot="", pending_account="", approval_id="")
         _interrupt_jobs(); _enrolled.clear()
     return {"stopped": True}
+
+@router.post("/approve-link")
+def approve_link(data: LinkApproval, _=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        number = _phone(data.account)
+        if not _active() or whatsapp_central.exit_code() is not None or _state["connection"] != "approval_pending":
+            raise HTTPException(409, "No hay una vinculación pendiente")
+        if not re.fullmatch(r"[+0-9 ()-]+", data.account) or not re.fullmatch(r"52[0-9]{10}", number):
+            raise HTTPException(422, "Confirma el número mexicano de WhatsApp Business")
+        if number != _state["pending_account"] or not hmac.compare_digest(data.approval_id, _state["approval_id"]):
+            raise HTTPException(409, "La cuenta detectada cambió o no coincide con el número confirmado")
+        if number == _state["recipient"]:
+            raise HTTPException(422, "La cuenta vinculada no puede ser el contacto de prueba")
+        # Finish old jobs before switching history namespaces. No automatic replay.
+        _interrupt_jobs()
+        _remember_account(number)
+        _interrupt_jobs()
+        _enrolled.clear()
+        _state.update(bot=number, pending_account="", approval_id="", connection="initializing", diagnostic="starting")
+        return {"approved":True, "account":number}
 
 @router.post("/worker/status")
 def worker_status(data: WorkerStatus, _=Depends(_worker)):
@@ -472,11 +512,30 @@ def worker_status(data: WorkerStatus, _=Depends(_worker)):
     if data.qr and not re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/=]+", data.qr):
         raise HTTPException(422, "QR inválido")
     with _lock:
-        if data.connection == "ready" and _phone(data.account) != _state["bot"]:
-            _state.update(connection="error", qr="", heartbeat=time.time())
-            raise HTTPException(403, "Cuenta vinculada distinta del número de bot configurado")
+        if data.connection == "ready":
+            number = _phone(data.account)
+            if not re.fullmatch(r"52[0-9]{10}", number):
+                _state.update(connection="error", diagnostic="account_unverified", qr="", heartbeat=time.time(),
+                              pending_account="", approval_id="")
+                return {"recipient": "", "bot": "", "recipients": [], "approved": False}
+            if _state["bot"] and number != _state["bot"]:
+                _state.update(connection="error", diagnostic="account_changed", qr="", heartbeat=time.time(),
+                              pending_account="", approval_id="")
+                raise HTTPException(403, "La cuenta autorizada cambió; vincula nuevamente como admin")
+            if not _state["bot"]:
+                if number != _state["pending_account"] or not _state["approval_id"]:
+                    _state.update(pending_account=number, approval_id=secrets.token_urlsafe(24))
+                _state.update(connection="approval_pending", diagnostic="admin_approval_required", qr="", heartbeat=time.time())
+                return {"recipient": "", "bot": "", "recipients": [], "approved": False}
+        else:
+            _state.update(pending_account="", approval_id="")
+            if data.connection == "qr" and _state["bot"]:
+                _interrupt_jobs()
+                _enrolled.clear()
+                _state["bot"] = ""
         _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
-        return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts())}
+        approved = bool(_state["bot"] and _state["connection"] == "ready")
+        return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts()), "approved": approved}
 
 @router.post("/worker/inbound")
 def inbound(data: Inbound, _=Depends(_worker)):

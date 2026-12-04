@@ -1,6 +1,18 @@
 import pytest
 from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from app.models import WhatsAppPilotMessage
+
+@pytest.fixture(autouse=True)
+def isolated_history(monkeypatch):
+    engine = create_engine('sqlite:///:memory:')
+    WhatsAppPilotMessage.__table__.create(engine)
+    monkeypatch.setattr(p, 'SessionLocal', sessionmaker(bind=engine))
+    monkeypatch.setattr(p, '_directory', lambda: [])
+    yield
+    engine.dispose()
 
 def test_disabled_by_default(monkeypatch):
     monkeypatch.delenv("PHYGITAL_WEB_TEST_ENABLED", raising=False)
@@ -72,7 +84,17 @@ def test_individual_enrollment_and_message_isolation(monkeypatch):
         assert p.poll(None)["job"]["recipient"]==second["phone"]
         p.result(p.Result(job_id=job["id"],accepted=True,provider_id="out"),None)
         p.inbound(p.Inbound(provider_id="in",sender=second["phone"],text="reply"),None)
-        assert [m["recipient"] for m in p.status(None)["messages"]]==[second["phone"],second["phone"]]
+        assert [m["recipient"] for m in p.history(second["phone"],0,None)["messages"]]==[second["phone"],second["phone"]]
+        p.inbound(p.Inbound(provider_id="in",sender=second["phone"],text="reply"),None)
+        assert len(p.history(second["phone"],0,None)["messages"])==2
+        pending = p.send(p.Outbound(text="pending",recipient=second["phone"]),None)
+        p.stop(None)
+        archived = p.history(second["phone"],0,None)["messages"]
+        assert len(archived)==3 and archived[-1]["status"]=="unconfirmed"
+        assert any(c["phone"]==second["phone"] and not c["can_send"] for c in p.status(None)["contacts"])
+        p.start(None)
+        p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        assert p.poll(None)["job"] is None
         monkeypatch.setattr(p,'_directory',lambda:[])
         with pytest.raises(HTTPException) as exc:
             p.send(p.Outbound(text="test",recipient=second["phone"]),None)

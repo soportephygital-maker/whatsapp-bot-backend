@@ -181,7 +181,7 @@ def _monitor_alerts():
                     setting.value = config
             elif config.get("expected"):
                 code = ("worker_exit" if whatsapp_central.exit_code() is not None else
-                        "connection_error" if _state["connection"] == "error" else
+                        "connection_error" if _state["connection"] in ("error","offline") else
                         "heartbeat_lost" if not _state["key"] or not _active() else "")
                 if code and not config.get("fault"):
                     _record_alert(db, account, target, code, now)
@@ -630,9 +630,9 @@ def start(_=Depends(require_super_admin)):
 
 @router.post("/stop")
 def stop(_=Depends(require_super_admin)):
-    whatsapp_central.stop()
     with _lock:
         _manual_stop_alerts()
+        whatsapp_central.stop()
         _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0, bot="", pending_account="", approval_id="")
         _interrupt_jobs(); _enrolled.clear()
     return {"stopped": True}

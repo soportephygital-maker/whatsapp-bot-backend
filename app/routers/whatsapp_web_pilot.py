@@ -1,6 +1,6 @@
 """Opt-in, individual-contact pilot for the linked-device transport.
 No production conversation mutations, automatic responses or silent retries.
-Session keys, QR and pilot transcript are deliberately ephemeral.
+Session keys and QR remain ephemeral; messages are stored separately by account.
 """
 import os
 import re
@@ -8,26 +8,25 @@ import time
 import secrets
 import hmac
 import threading
-from collections import deque
 from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..services import whatsapp_central
 from ..database import SessionLocal
-from ..models import Contact, GlobalSetting
+from ..models import Contact, GlobalSetting, WhatsAppPilotMessage
 from io import BytesIO
 from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
 from fastapi.responses import Response
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
 _state = {"key": "", "expires": 0, "heartbeat": 0, "connection": "offline",
           "diagnostic": "", "qr": "", "qr_at": 0, "recipient": "", "bot": ""}
-_messages = deque(maxlen=200)
 _jobs = {}
-_seen = deque(maxlen=1000)
 _enrolled = {}  # Explicitly opted-in contacts for this pilot session only.
 MAX_CONTACTS = 20
 
@@ -113,6 +112,77 @@ def _authorized_contacts():
                 contacts[row["phone"]] = row
     return contacts
 
+def _account():
+    return _phone(os.getenv("PHYGITAL_BOT_PHONE"))
+
+def _message_dict(row):
+    return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
+            "recipient": row.recipient, "text": row.text, "status": row.status, "at": row.at}
+
+def _save_message(row):
+    with SessionLocal() as db:
+        db.add(WhatsAppPilotMessage(account=_account(), message_key=row["id"], direction=row["direction"],
+                   recipient=row["recipient"], text=row["text"], status=row["status"], at=row["at"]))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if row["direction"] == "inbound" and db.query(WhatsAppPilotMessage).filter_by(
+                    account=_account(), direction="inbound", message_key=row["id"]).first():
+                return False
+            raise
+    return True
+
+def _save_status(row, status):
+    with SessionLocal() as db:
+        saved = db.query(WhatsAppPilotMessage).filter_by(account=_account(), direction="outbound",
+                    message_key=row["id"]).one()
+        saved.status = status
+        db.commit()
+    row["status"] = status
+
+def _interrupt_jobs():
+    # Never replay uncertain sends after a stop, crash or new deployment.
+    with SessionLocal() as db:
+        db.query(WhatsAppPilotMessage).filter(
+            WhatsAppPilotMessage.account == _account(),
+            WhatsAppPilotMessage.status.in_(("queued", "dispatching"))
+        ).update({"status":"unconfirmed"}, synchronize_session=False)
+        db.commit()
+    _jobs.clear()
+
+def _history_context():
+    with SessionLocal() as db:
+        newest = db.query(func.max(WhatsAppPilotMessage.id).label("latest_id")).filter_by(account=_account()).group_by(
+                    WhatsAppPilotMessage.recipient).subquery()
+        rows = db.query(WhatsAppPilotMessage).filter(WhatsAppPilotMessage.id.in_(db.query(newest.c.latest_id))).order_by(
+                    WhatsAppPilotMessage.id.desc()).all()
+        previews = [_message_dict(row) for row in rows]
+    allowed = _authorized_contacts()
+    contacts = {n:{**c,"can_send":True} for n,c in allowed.items()}
+    if previews:
+        directory = {c["phone"]:c for c in _directory()}
+        for row in previews:
+            number = row["recipient"]
+            if number not in contacts:
+                contacts[number] = {**directory.get(number, {"phone":number,"name":"Contacto archivado"}),"can_send":False}
+    return list(contacts.values()), previews
+
+@router.get("/history")
+def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
+    _require_enabled()
+    number = _phone(recipient)
+    if not re.fullmatch(r"[1-9][0-9]{9,14}", number) or before < 0:
+        raise HTTPException(422, "Consulta de historial inválida")
+    with SessionLocal() as db:
+        query = db.query(WhatsAppPilotMessage).filter_by(account=_account(), recipient=number)
+        if before:
+            query = query.filter(WhatsAppPilotMessage.id < before)
+        rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
+        page = rows[:100]
+        return {"messages":[_message_dict(row) for row in reversed(page)],
+                "next_before":page[-1].id if len(rows)>100 else None}
+
 def _configured():
     target = _phone(os.getenv("PHYGITAL_TEST_PHONE"))
     bot = _phone(os.getenv("PHYGITAL_BOT_PHONE"))
@@ -138,11 +208,12 @@ def _active():
 def _snapshot():
     active = _active()
     exited = whatsapp_central.exit_code()
+    contacts, previews = _history_context()
     return {"enabled": _configured(), "connected": active and exited is None and _state["connection"] == "ready",
             "connection": "error" if exited is not None else (_state["connection"] if active else "offline"),
             "diagnostic": ("worker_exited" if exited is not None else _state["diagnostic"]), "exit_code": exited,
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
-            "recipient": _state["recipient"], "messages": list(_messages), "contacts": list(_authorized_contacts().values()),
+            "recipient": _state["recipient"], "messages": previews, "contacts": contacts, "history_persistent": True,
             "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
 
 class WorkerStatus(BaseModel):
@@ -262,7 +333,7 @@ def start(_=Depends(require_super_admin)):
                       heartbeat=0, connection="offline", diagnostic="starting", qr="", qr_at=0,
                       recipient=_phone(os.getenv("PHYGITAL_TEST_PHONE")),
                       bot=_phone(os.getenv("PHYGITAL_BOT_PHONE")))
-        _jobs.clear(); _messages.clear(); _seen.clear(); _enrolled.clear()
+        _interrupt_jobs(); _enrolled.clear()
         try:
             whatsapp_central.launch(_state["key"])
         except Exception:
@@ -275,7 +346,7 @@ def stop(_=Depends(require_super_admin)):
     whatsapp_central.stop()
     with _lock:
         _state.update(key="", expires=0, heartbeat=0, connection="offline", qr="", qr_at=0)
-        _jobs.clear(); _messages.clear(); _seen.clear(); _enrolled.clear()
+        _interrupt_jobs(); _enrolled.clear()
     return {"stopped": True}
 
 @router.post("/worker/status")
@@ -296,9 +367,7 @@ def inbound(data: Inbound, _=Depends(_worker)):
     with _lock:
         if not _active() or _state["connection"] != "ready" or _phone(data.sender) not in _authorized_contacts():
             raise HTTPException(403, "Contacto fuera de la prueba")
-        if data.provider_id not in _seen:
-            _seen.append(data.provider_id)
-            _messages.append({"id": data.provider_id, "direction": "inbound", "recipient": _phone(data.sender), "text": data.text, "status": "received", "at": time.time()})
+        _save_message({"id": data.provider_id, "direction": "inbound", "recipient": _phone(data.sender), "text": data.text, "status": "received", "at": time.time()})
         return {"accepted": True}
 
 @router.post("/send")
@@ -316,7 +385,7 @@ def send(data: Outbound, _=Depends(require_super_admin)):
             raise HTTPException(429, "Cola de prueba llena")
         job_id = secrets.token_hex(16)
         row={"id": job_id, "direction":"outbound", "recipient":target, "text":data.text.strip(), "status":"queued", "at":time.time()}
-        _messages.append(row)
+        _save_message(row)
         _jobs[job_id] = row
         return {"id":job_id, "status":"queued"}
 
@@ -328,11 +397,11 @@ def poll(_=Depends(_worker)):
         allowed = _authorized_contacts()
         for row in list(_jobs.values()):
             if row["status"]=="queued" and row["recipient"] not in allowed:
-                row["status"]="unconfirmed"
+                _save_status(row, "unconfirmed")
                 _jobs.pop(row["id"], None)
                 continue
             if row["status"]=="queued":
-                row["status"]="dispatching"
+                _save_status(row, "dispatching")
                 return {"job":{"id":row["id"],"text":row["text"],"recipient":row["recipient"]}}
         return {"job":None}
 
@@ -342,6 +411,6 @@ def result(data: Result, _=Depends(_worker)):
         row=_jobs.get(data.job_id)
         if not row or row["status"]!="dispatching":
             raise HTTPException(409, "Envío desconocido o ya procesado")
-        row["status"]="accepted_by_client" if data.accepted and data.provider_id else "unconfirmed"
+        _save_status(row, "accepted_by_client" if data.accepted and data.provider_id else "unconfirmed")
         _jobs.pop(data.job_id)
         return {"status":row["status"]}

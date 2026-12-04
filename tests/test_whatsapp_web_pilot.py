@@ -239,3 +239,44 @@ def test_alerts_wait_for_recovery_and_do_not_repeat(monkeypatch):
         assert len(p.alert_status(None)["events"])==1
     finally:
         p.stop(None)
+
+
+def test_admin_delete_contact_and_scoped_history(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p,'_directory',actual_directory)
+    number="525550000003"
+    account="525550000000"
+    data=p.DirectoryContact(phone=number,name="Prueba",store="Tienda",position="Gerente")
+    p.create_directory_contact(data,None)
+    for recipient,key in [(number,"one"),(number,"two"),("525550000004","other")]:
+        p._save_message({"id":key,"direction":"inbound","recipient":recipient,"text":"prueba","status":"received","at":123})
+    first=p.history(number,0,None)["messages"][0]
+    with pytest.raises(HTTPException):
+        p.delete_history(p.HistoryDeletion(account=account,recipient=number,confirmation="no"),None)
+    with pytest.raises(HTTPException):
+        p.delete_history(p.HistoryDeletion(account="525550000099",recipient=number,confirmation="ELIMINAR"),None)
+    assert p.delete_history(p.HistoryDeletion(account=account,recipient=number,cursor=first["cursor"],confirmation="ELIMINAR"),None)["deleted"]==1
+    assert len(p.history(number,0,None)["messages"])==1
+    assert p.history(number,0,None)["revision"]
+    assert p.delete_directory_contact(number,p.DeleteConfirmation(confirmation="ELIMINAR"),None)["deleted"]
+    assert p.directory(None)["contacts"]==[]
+    assert len(p.history(number,0,None)["messages"])==1
+    p.create_directory_contact(data,None)
+    assert len(p.directory(None)["contacts"])==1
+    assert p.delete_history(p.HistoryDeletion(account=account,recipient=number,confirmation="ELIMINAR"),None)["deleted"]==1
+    assert len(p.history("525550000004",0,None)["messages"])==1
+    p._save_message({"id":"pending","direction":"outbound","recipient":number,"text":"test","status":"queued","at":123})
+    with pytest.raises(HTTPException) as exc:
+        p.delete_history(p.HistoryDeletion(account=account,confirmation="ELIMINAR"),None)
+    assert exc.value.status_code==409
+    p._interrupt_jobs()
+    assert p.delete_history(p.HistoryDeletion(account=account,confirmation="ELIMINAR"),None)["deleted"]==2
+
+def test_delete_routes_require_admin():
+    from app.routers.super_admin import require_super_admin
+    for path in ("/history/delete","/directory/contact/{number}/delete","/alerts/delete-history"):
+        route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
+        assert any(d.call is require_super_admin for d in route.dependant.dependencies)

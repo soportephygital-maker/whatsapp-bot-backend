@@ -76,8 +76,12 @@ JS = r"""
  }
  async function verify(){
   if(busy)return;busy=true;
-  try{const token=localStorage.getItem('phygital_token')||'';if(token!==identity){clear();identity=token}if(!token)return;await api('status');if(button)return;
-   button=el('button','WhatsApp · 8.5');button.style.cssText='position:fixed;bottom:72px;right:16px;z-index:8999;width:auto;padding:12px';button.onclick=open;document.body.append(button)
+  try{const token=localStorage.getItem('phygital_token')||'';if(token!==identity){clear();identity=token}if(!token)return;await api('status');if(button?.isConnected)return;
+   const anchor=document.getElementById('navDiagnostics')||document.getElementById('logoutBtn');
+   const sidebar=anchor?.closest('aside')||document.querySelector('aside');
+   if(!sidebar)return;
+   button=el('button','💬 WhatsApp');button.id='navWhatsAppPilot';button.type='button';button.onclick=open;
+   if(anchor?.parentElement && sidebar.contains(anchor))anchor.before(button);else sidebar.append(button);
   }catch(_){clear()}finally{busy=false}
  }
  setInterval(verify,5000);verify();

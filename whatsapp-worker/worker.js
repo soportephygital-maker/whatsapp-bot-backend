@@ -16,7 +16,17 @@ async function api(route,body){
 }
 function phone(x){let p=String(x||'').replace(/[^0-9]/g,'');return p.length===10?'52'+p:p}
 client.on('qr',async value=>{try{qr=await QRCode.toDataURL(value);connection='qr';diagnostic='qr_generated';console.log('[wa] QR generated');await tick()}catch(_){connection='error';diagnostic='qr_encoding_failed'}});
-client.on('ready',()=>{account=phone(client.info?.wid?.user);qr='';connection='ready';diagnostic='ready'});
+client.on('ready',()=>{
+ const wid=client.info?.wid;
+ account=phone(wid?.user);
+
+ console.log('[wa] Tipo de identificador:',wid?.server||'desconocido');
+ console.log('[wa] Longitud del identificador:',account.length);
+
+ qr='';
+ connection='ready';
+ diagnostic='ready';
+});
 client.on('auth_failure',()=>{qr='';connection='error';diagnostic='auth_failed'});
 client.on('disconnected',()=>{qr='';connection='offline';diagnostic='disconnected'});
 client.on('message',async m=>{

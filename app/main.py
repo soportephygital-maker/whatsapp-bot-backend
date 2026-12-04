@@ -144,7 +144,6 @@ def _escalation_loop():
 @app.on_event('startup')
 def startup():
     global _escalation_thread_started
-    phygital_agent.start()
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -184,6 +183,7 @@ def startup():
     finally:
         db.close()
 
+    phygital_agent.start()
     if settings.environment.lower() == 'production' and not _escalation_thread_started:
         _escalation_thread_started = True
         threading.Thread(target=_escalation_loop, name='support-escalations', daemon=True).start()
@@ -193,6 +193,7 @@ def startup():
 def health():
     return {
         'status': 'ok',
+        'phygital_release': '8.3',
         'environment': settings.environment,
         'primary_transport': 'android_notification',
         'dashboard_ui': dashboard_email_milestone_patch.UI_VERSION,

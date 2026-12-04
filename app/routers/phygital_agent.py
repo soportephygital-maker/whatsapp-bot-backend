@@ -11,7 +11,12 @@ from ..models import Company
 from ..services.decision_tree import match_response_with_action
 from .super_admin import require_super_admin
 
-router = APIRouter(prefix="/api/agent", tags=["agent"], dependencies=[Depends(require_super_admin)])
+def require_agent_access(user=Depends(require_super_admin)):
+    if os.getenv("PHYGITAL_AGENT_ADMIN_SECURED", "0") != "1":
+        raise HTTPException(503, "Protección administrativa pendiente de habilitar")
+    return user
+
+router = APIRouter(prefix="/api/agent", tags=["agent"], dependencies=[Depends(require_agent_access)])
 _lock = threading.Lock()
 _history = []
 _started = False
@@ -154,6 +159,8 @@ JS = r"""
      const identity=await call('/api/super-admin/status');
      if(token!==localStorage.getItem('phygital_token'))return;
      if(!identity.is_super_admin){remove();return;}
+     await call('/api/agent/status');
+     if(token!==localStorage.getItem('phygital_token'))return;
      if(button)return;
      button=document.createElement('button');button.textContent='Agente supervisor';
      button.style.cssText='position:fixed;bottom:16px;right:16px;z-index:9000;width:auto;padding:12px;';

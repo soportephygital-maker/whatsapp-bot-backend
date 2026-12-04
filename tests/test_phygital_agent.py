@@ -47,3 +47,11 @@ def test_local_diagnosis_needs_no_api(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(agent, "_history", [{"database":"ok","bridge":"recent_poll","trees":[]}])
     assert agent.diagnose()["mode"] == "local_rules"
+
+
+def test_agent_locked_until_admin_security_configured(monkeypatch):
+    from app.routers.phygital_agent import require_agent_access
+    monkeypatch.delenv("PHYGITAL_AGENT_ADMIN_SECURED", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        require_agent_access(SimpleNamespace(username="admin", role="admin", is_active=True))
+    assert exc.value.status_code == 503

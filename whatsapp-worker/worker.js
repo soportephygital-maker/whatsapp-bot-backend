@@ -125,7 +125,7 @@ client.on('ready', () => {
 
  const wid = client.info?.wid;
 
- account = phone(wid?.user);
+ account = ['c.us','s.whatsapp.net'].includes(wid?.server) && /^\d+$/.test(String(wid?.user||'')) ? phone(wid.user) : '';
 
  console.log(
   '[wa] Tipo de identificador:',
@@ -142,7 +142,7 @@ client.on('ready', () => {
  diagnostic = 'ready';
 
  serverReady = false;
- console.log('[wa] WhatsApp conectado; validacion de cuenta pendiente');
+ console.log('[wa] WhatsApp conectado; pendiente de aprobacion administrativa');
 
 });
 
@@ -277,7 +277,7 @@ async function tick() {
   authorized = new Set((Array.isArray(state.recipients) ? state.recipients : [recipient]).map(phone).filter(n => n && n !== phone(state.bot)));
   expectedBot = phone(state.bot);
   const wasReady = serverReady;
-  serverReady = reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
+  serverReady = state.approved === true && reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
   if (connection !== 'ready' || !serverReady) return;
   if (!wasReady) console.log('[wa] Cuenta validada por servidor');
 
@@ -359,7 +359,7 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 175 iniciado');
+console.log('[wa] Worker UI 177 iniciado');
 client.initialize().catch(err => {
 
  connection = 'error';

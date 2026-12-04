@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import WhatsAppPilotMessage, Contact, GlobalSetting
+from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, Contact, GlobalSetting
 
 actual_directory = p._directory
 
@@ -11,6 +11,7 @@ actual_directory = p._directory
 def isolated_history(monkeypatch):
     engine = create_engine('sqlite:///:memory:')
     WhatsAppPilotMessage.__table__.create(engine)
+    WhatsAppPilotAccount.__table__.create(engine)
     Contact.__table__.create(engine)
     GlobalSetting.__table__.create(engine)
     monkeypatch.setattr(p, 'SessionLocal', sessionmaker(bind=engine))
@@ -24,12 +25,39 @@ def test_disabled_by_default(monkeypatch):
     with pytest.raises(HTTPException):
         p.start(None)
 
-def test_self_recipient_blocked(monkeypatch):
+def test_self_recipient_blocked_at_approval(monkeypatch):
     monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
     monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
     monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000000")
     monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
-    assert not p._configured()
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    p.start(None)
+    try:
+        p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        with pytest.raises(HTTPException) as exc:
+            p.approve_link(p.LinkApproval(account="525550000000",approval_id=p.status(None)["approval_id"]),None)
+        assert exc.value.status_code==422
+    finally:
+        p.stop(None)
+
+def confirm_account(number):
+    first = p.worker_status(p.WorkerStatus(connection="ready",account=number),None)
+    assert first["approved"] is False and first["recipients"]==[]
+    pending=p.status(None)
+    assert pending["connection"]=="approval_pending" and not pending["connected"]
+    with pytest.raises(HTTPException) as exc:
+        p.send(p.Outbound(text="blocked"),None)
+    assert exc.value.status_code==409
+    assert p.poll(None)["job"] is None
+    with pytest.raises(HTTPException):
+        p.approve_link(p.LinkApproval(account="5550000099",approval_id=pending["approval_id"]),None)
+    with pytest.raises(HTTPException):
+        p.approve_link(p.LinkApproval(account=number,approval_id="incorrect"),None)
+    p.approve_link(p.LinkApproval(account=number,approval_id=pending["approval_id"]),None)
+    assert not p.status(None)["connected"]
+    ready=p.worker_status(p.WorkerStatus(connection="ready",account=number),None)
+    assert ready["approved"] is True
 
 def test_pilot_requires_connected_worker(monkeypatch):
     monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
@@ -76,7 +104,7 @@ def test_individual_enrollment_and_message_isolation(monkeypatch):
     monkeypatch.setattr(p,'_directory',lambda:[second])
     p.start(None)
     try:
-        p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        confirm_account("525550000000")
         with pytest.raises(HTTPException) as exc:
             p.send(p.Outbound(text="test",recipient=second["phone"]),None)
         assert exc.value.status_code==403
@@ -97,7 +125,7 @@ def test_individual_enrollment_and_message_isolation(monkeypatch):
         assert len(archived)==3 and archived[-1]["status"]=="unconfirmed"
         assert any(c["phone"]==second["phone"] and not c["can_send"] for c in p.status(None)["contacts"])
         p.start(None)
-        p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        confirm_account("525550000000")
         assert p.poll(None)["job"] is None
         monkeypatch.setattr(p,'_directory',lambda:[])
         with pytest.raises(HTTPException) as exc:
@@ -134,3 +162,36 @@ def test_manual_directory_create_edit_disable_export(monkeypatch):
     assert p.history(contact["phone"],0,None)["messages"][0]["text"]=="hola"
     assert p.set_directory_contact_active(contact["phone"],p.DirectoryActive(active=True),None)["contact"]["active"]
     assert len(p.directory(None)["contacts"])==1
+
+
+def test_admin_approval_switch_separates_history(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    p.start(None)
+    try:
+        confirm_account("525550000000")
+        p.inbound(p.Inbound(provider_id="original",sender="525550000001",text="old"),None)
+        p.stop(None)
+        p.start(None)
+        confirm_account("525550000004")
+        assert p.history("525550000001",0,None)["messages"]==[]
+        p.inbound(p.Inbound(provider_id="original",sender="525550000001",text="new"),None)
+        assert p.history("525550000001",0,None)["messages"][0]["text"]=="new"
+        with pytest.raises(HTTPException) as exc:
+            p.send(p.Outbound(text="stale",account="525550000000"),None)
+        assert exc.value.status_code==409
+        with pytest.raises(HTTPException) as exc:
+            p.worker_status(p.WorkerStatus(connection="ready",account="525550000000"),None)
+        assert exc.value.status_code==403
+    finally:
+        p.stop(None)
+
+def test_link_control_routes_require_exact_admin():
+    from app.routers.super_admin import require_super_admin
+    for path in ("/start","/stop","/status","/approve-link"):
+        route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
+        assert any(d.call is require_super_admin for d in route.dependant.dependencies)

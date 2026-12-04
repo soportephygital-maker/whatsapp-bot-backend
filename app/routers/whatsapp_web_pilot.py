@@ -296,29 +296,31 @@ def _save_message(row):
     return True
 
 def _save_status(row, status):
+    account = _account()
     with SessionLocal() as db:
-        saved = db.query(WhatsAppPilotMessage).filter_by(account=_account(), direction="outbound",
+        saved = db.query(WhatsAppPilotMessage).filter_by(account=account, direction="outbound",
                     message_key=row["id"]).one()
         saved.status = status
-        alert=db.query(WhatsAppPilotAlert).filter_by(account=_account(),job_key=row['id']).first()
+        alert=db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=row['id']).first()
         if alert:
             alert.status=status
         elif status == 'unconfirmed':
             _,config=_alert_config(db)
             target=_phone(os.getenv('PHYGITAL_TEST_PHONE'))
-            if _alert_enabled(config,_account(),target):
-                _record_alert(db,_account(),target,'send_failed',time.time())
+            if _alert_enabled(config,account,target):
+                _record_alert(db,account,target,'send_failed',time.time())
         db.commit()
     row["status"] = status
 
 def _interrupt_jobs():
+    account = _account()
     # Never replay uncertain sends after a stop, crash or new deployment.
     with SessionLocal() as db:
         db.query(WhatsAppPilotMessage).filter(
-            WhatsAppPilotMessage.account == _account(),
+            WhatsAppPilotMessage.account == account,
             WhatsAppPilotMessage.status.in_(("queued", "dispatching"))
         ).update({"status":"unconfirmed"}, synchronize_session=False)
-        db.query(WhatsAppPilotAlert).filter(WhatsAppPilotAlert.account==_account(),WhatsAppPilotAlert.status.in_(("queued","dispatching"))).update({"status":"unconfirmed"},synchronize_session=False)
+        db.query(WhatsAppPilotAlert).filter(WhatsAppPilotAlert.account==account,WhatsAppPilotAlert.status.in_(("queued","dispatching"))).update({"status":"unconfirmed"},synchronize_session=False)
         db.commit()
     _jobs.clear()
 

@@ -42,7 +42,7 @@ def manual_send(db, account, recipient, now):
         row = new_thread(db, account, recipient, origin="outbound", now=now)
     return row
 
-def register_inbound(db, account, recipient, now):
+def register_inbound(db, account, recipient, now, *, admit=False):
     row = thread(db, account, recipient)
     if row is None:
         # Histories from earlier UI versions do not reliably distinguish human
@@ -50,10 +50,10 @@ def register_inbound(db, account, recipient, now):
         first = db.query(WhatsAppPilotMessage).filter_by(account=account, recipient=recipient).order_by(
             WhatsAppPilotMessage.id).first()
         origin = "outbound" if first and first.direction == "outbound" else "inbound"
-        row = new_thread(db, account, recipient, origin=origin, now=now, inbound_seen=True)
+        row = new_thread(db, account, recipient, origin=origin, now=now, inbound_seen=admit)
     elif row.mode == "closed":
-        row = new_thread(db, account, recipient, origin="inbound", now=now, inbound_seen=True)
-    row.inbound_seen = True
+        row = new_thread(db, account, recipient, origin="inbound", now=now, inbound_seen=admit)
+    row.inbound_seen = bool(row.inbound_seen or admit)
     row.updated_at = now
     return row
 

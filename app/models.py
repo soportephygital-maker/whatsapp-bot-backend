@@ -291,3 +291,16 @@ class WhatsAppPilotAlert(Base):
     status: Mapped[str] = mapped_column(String(32), default='pending')
     created_at: Mapped[float] = mapped_column(Float)
     job_key: Mapped[str | None] = mapped_column(String(300), nullable=True, index=True)
+
+
+class WhatsAppWebThread(Base):
+    """Persistent automation policy for the linked account and direct contact."""
+    __tablename__ = "whatsapp_web_threads"
+    account: Mapped[str] = mapped_column(String(32), primary_key=True)
+    recipient: Mapped[str] = mapped_column(String(32), primary_key=True)
+    origin: Mapped[str] = mapped_column(String(24), default="inbound")
+    mode: Mapped[str] = mapped_column(String(24), default="auto")
+    pause_until: Mapped[float] = mapped_column(Float, default=0)
+    inbound_seen: Mapped[bool] = mapped_column(Boolean, default=False)
+    conversation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[float] = mapped_column(Float, default=0)

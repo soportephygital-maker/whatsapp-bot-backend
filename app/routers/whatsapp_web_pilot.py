@@ -14,9 +14,9 @@ from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..auth import get_current_user
 from ..services.user_access import allowed_company_ids
-from ..services import whatsapp_central
+from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
-from ..models import User, Company, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert
+from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
@@ -121,6 +121,16 @@ def _authorized_contacts():
         for row in _directory():
             if _enrolled.get(row["phone"]) == row["id"] and row["phone"] != _state["bot"]:
                 contacts[row["phone"]] = row
+    account = _state["bot"]
+    with SessionLocal() as db:
+        inbound_numbers = [r[0] for r in db.query(WhatsAppWebThread.recipient).filter_by(account=account,inbound_seen=True).all()]
+        setting = db.get(GlobalSetting,DIRECTORY_KEY)
+        excluded = set((setting.value or {}).get("excluded", [])) if setting else set()
+        if setting:
+            excluded.update(r["phone"] for r in (setting.value or {}).get("contacts",[]) if not r.get("active",True))
+    for number in inbound_numbers:
+        if number != account and number not in excluded:
+            contacts.setdefault(number,{"phone":number,"name":"Contacto entrante"})
     return contacts
 
 def _account():
@@ -304,6 +314,10 @@ def _save_status(row, status):
         saved = db.query(WhatsAppPilotMessage).filter_by(account=account, direction="outbound",
                     message_key=row["id"]).one()
         saved.status = status
+        if row.get("core_message_id"):
+            core=db.get(Message,row["core_message_id"])
+            if core:
+                core.raw_payload={**(core.raw_payload or {}),"delivery_status":status}
         alert=db.query(WhatsAppPilotAlert).filter_by(account=account,job_key=row['id']).first()
         if alert:
             alert.status=status
@@ -342,6 +356,11 @@ def _history_context():
             number = row["recipient"]
             if number not in contacts:
                 contacts[number] = {**directory.get(number, {"phone":number,"name":"Contacto archivado"}),"can_send":False}
+    account=_account()
+    with SessionLocal() as db:
+        rows={r.recipient:r for r in db.query(WhatsAppWebThread).filter_by(account=account).all()}
+        for number,c in contacts.items():
+            c.update(web_bot.view(rows.get(number),time.time()))
     return list(contacts.values()), previews
 
 @router.get("/history")
@@ -379,6 +398,11 @@ def _worker(x_phygital_worker: str = Header(default="")):
 def _active():
     return bool(_state["key"] and time.time() < _state["expires"] and time.time()-_state["heartbeat"] < 30)
 
+def _web_bot_enabled():
+    account=_account()
+    with SessionLocal() as db:
+        return bool(web_bot.selected_stores(db,account))
+
 def _snapshot():
     active = _active()
     exited = whatsapp_central.exit_code()
@@ -389,7 +413,7 @@ def _snapshot():
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
             "recipient": _state["recipient"], "account": _account(), "pending_account": _state["pending_account"] if active and exited is None and _state["connection"] == "approval_pending" else "",
             "approval_id": _state["approval_id"] if active and exited is None and _state["connection"] == "approval_pending" else "", "messages": previews, "contacts": contacts, "history_persistent": True,
-            "automatic_replies": False, "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
+            "automatic_replies": _web_bot_enabled(), "android_bridge": "unchanged", "pilot_only": True, "server_worker": whatsapp_central.running(), "runtime_available": whatsapp_central.available()}
 
 class WorkerStatus(BaseModel):
     connection: str
@@ -595,8 +619,7 @@ def delete_directory_contact(number: str, data: DeleteConfirmation, _=Depends(re
             value["contacts"]=[r for r in value.get("contacts",[]) if r["phone"]!=number]
             # A synced contact belongs to the shared core directory; remove it from
             # this workspace without deleting records used by other modules.
-            if current["id"]>0:
-                value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
+            value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
             setting.value=value
             db.commit()
         _enrolled.pop(number,None)
@@ -783,15 +806,58 @@ def worker_status(data: WorkerStatus, _=Depends(_worker)):
                 _state["bot"] = ""
         _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
         approved = bool(_state["bot"] and _state["connection"] == "ready")
-        return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts()), "approved": approved}
+        return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts()), "approved": approved, "accept_inbound": approved and _web_bot_enabled()}
 
 @router.post("/worker/inbound")
 def inbound(data: Inbound, _=Depends(_worker)):
     with _lock:
-        if not _active() or _state["connection"] != "ready" or _phone(data.sender) not in _authorized_contacts():
-            raise HTTPException(403, "Contacto fuera de la prueba")
-        _save_message({"id": data.provider_id, "direction": "inbound", "recipient": _phone(data.sender), "text": data.text, "status": "received", "at": time.time()})
-        return {"accepted": True}
+        if not _active() or _state["connection"] != "ready":
+            return {"accepted": False, "reason": "offline"}
+        account=_state["bot"]
+        number=_phone(data.sender)
+        if not re.fullmatch(r"52[0-9]{10}",number) or number==account:
+            return {"accepted": False, "reason": "invalid_sender"}
+        with SessionLocal() as db:
+            stores=web_bot.selected_stores(db,account)
+        with SessionLocal() as db:
+            setting=db.get(GlobalSetting,DIRECTORY_KEY)
+            value=(setting.value or {}) if setting else {}
+            if number in value.get("excluded",[]) or any(r["phone"]==number and not r.get("active",True) for r in value.get("contacts",[])):
+                return {"accepted":False,"reason":"contact_disabled"}
+        authorized = number in _authorized_contacts()
+        if not authorized and not stores:
+            return {"accepted": False, "reason": "outside_scope"}
+        now=time.time()
+        if not _save_message({"id":data.provider_id,"direction":"inbound","recipient":number,"text":data.text,"status":"received","at":now}):
+            return {"accepted":True,"duplicate":True}
+        with SessionLocal() as db:
+            thread=web_bot.register_inbound(db,account,number,now,admit=bool(stores and not authorized))
+            mode=web_bot.effective_mode(thread,now)
+            db.commit()
+        if not stores or mode!="auto" or len(_jobs)>=100:
+            return {"accepted":True,"bot_mode":mode}
+        try:
+            with SessionLocal() as db:
+                result=web_bot.run_tree(db,account,number,data.provider_id,data.text,stores,now)
+                thread=web_bot.thread(db,account,number)
+                if result.get("conversation_id"):
+                    thread.conversation_id=result["conversation_id"]
+                    conversation=db.get(Conversation,thread.conversation_id)
+                    if conversation and conversation.status=="closed":
+                        thread.mode="closed"
+                reply=str(result.get("reply_text") or "").strip()
+                if not result.get("should_reply") or not reply:
+                    db.commit()
+                    return {"accepted":True,"bot_mode":mode}
+                job_id=secrets.token_hex(16)
+                row={"id":job_id,"direction":"outbound","recipient":number,"text":reply,"status":"queued","at":now,
+                     "automatic":True,"core_message_id":result.get("outbound_message_id")}
+                db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=number,text=reply,status="queued",at=now))
+                db.commit()
+                _jobs[job_id]=row
+        except Exception:
+            logging.getLogger(__name__).exception("WhatsApp Web chatbot processing failed")
+        return {"accepted":True,"bot_mode":mode}
 
 @router.post("/send")
 def send(data: Outbound, _=Depends(require_super_admin)):
@@ -810,7 +876,11 @@ def send(data: Outbound, _=Depends(require_super_admin)):
             raise HTTPException(429, "Cola de prueba llena")
         job_id = secrets.token_hex(16)
         row={"id": job_id, "direction":"outbound", "recipient":target, "text":data.text.strip(), "status":"queued", "at":time.time()}
-        _save_message(row)
+        account=_state["bot"]
+        with SessionLocal() as db:
+            web_bot.manual_send(db,account,target,row["at"])
+            db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=target,text=row["text"],status="queued",at=row["at"]))
+            db.commit()
         _jobs[job_id] = row
         return {"id":job_id, "status":"queued"}
 
@@ -822,7 +892,8 @@ def poll(_=Depends(_worker)):
         allowed = _authorized_contacts()
         for row in list(_jobs.values()):
             if row["status"]=="queued" and (row["recipient"] not in allowed or
-                    (row.get("actor_id") is not None and _workspace_mode_by_id(row["actor_id"]) != "send")):
+                    (row.get("actor_id") is not None and _workspace_mode_by_id(row["actor_id"]) != "send") or
+                    (row.get("automatic") and not _bot_job_allowed(row))):
                 _save_status(row, "unconfirmed")
                 _jobs.pop(row["id"], None)
                 continue
@@ -932,7 +1003,7 @@ def workspace_status(user: User=Depends(get_current_user)):
         # Explicit whitelist; never disclose QR, approval token or admin diagnostics.
         return {"access_mode":mode,"enabled":snapshot.get("enabled",False),
                 "connected":snapshot.get("connected",False),"connection":"ready" if snapshot.get("connected") else "offline",
-                "account":snapshot.get("account",""),"messages":snapshot.get("messages",[]),
+                "account":snapshot.get("account",""),"automatic_replies":snapshot.get("automatic_replies",False),"messages":snapshot.get("messages",[]),
                 "contacts":[{**c,"can_send":bool(mode=="send" and c.get("can_send"))} for c in snapshot.get("contacts",[])]}
 
 @router.get("/workspace/history")
@@ -966,4 +1037,89 @@ def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
         response=send(data,None)
         if mode!="admin":
             _jobs[response["id"]]["actor_id"]=user.id
+        return response
+
+
+def _bot_job_allowed(row):
+    account=_state["bot"]
+    with SessionLocal() as db:
+        thread=web_bot.thread(db,account,row["recipient"])
+        return bool(web_bot.selected_stores(db,account) and thread and
+                    web_bot.effective_mode(thread,time.time()) in ("auto","closed"))
+
+class WebBotConfig(BaseModel):
+    account: str = Field(min_length=10,max_length=32)
+    enabled: bool
+    company_ids: list[int] = Field(default_factory=list,max_length=200)
+
+class WebBotMode(BaseModel):
+    account: str
+    recipient: str
+    mode: str
+
+@router.get("/bot/config")
+def bot_config(_=Depends(require_super_admin)):
+    with _lock:
+        account=_account()
+        with SessionLocal() as db:
+            value=web_bot.config(db,account)
+            companies=db.query(Company).filter(Company.is_active.is_(True)).order_by(Company.name).all()
+            return {**value,"account":account,"companies":[{"id":c.id,"name":c.name} for c in companies]}
+
+@router.put("/bot/config")
+def set_bot_config(data:WebBotConfig,_=Depends(require_super_admin)):
+    _require_enabled()
+    with _lock:
+        account=_account()
+        if not account or data.account!=account or not _state["bot"] or account!=_state["bot"] or not _active():
+            raise HTTPException(409,"Vincula y autoriza la cuenta antes de configurar el chatbot")
+        with SessionLocal() as db:
+            ids=sorted(set(data.company_ids))
+            valid={r[0] for r in db.query(Company.id).filter(Company.id.in_(ids),Company.is_active.is_(True)).all()}
+            if set(ids)!=valid or (data.enabled and not ids):
+                raise HTTPException(422,"Selecciona empresas activas")
+            key=web_bot.config_key(account)
+            setting=db.get(GlobalSetting,key)
+            if setting is None:
+                setting=GlobalSetting(key=key)
+                db.add(setting)
+            setting.value={"enabled":data.enabled,"company_ids":ids}
+            db.commit()
+        for job_id,row in list(_jobs.items()):
+            if row.get("automatic") and row["status"]=="queued":
+                _save_status(row,"unconfirmed")
+                _jobs.pop(job_id,None)
+    return bot_config(None)
+
+@router.put("/workspace/bot-mode")
+def set_bot_mode(data:WebBotMode,user:User=Depends(get_current_user)):
+    _require_enabled()
+    with _lock:
+        _workspace_require(user,sending=True)
+        account=_account()
+        number=_phone(data.recipient)
+        if data.account!=account or not re.fullmatch(r"52[0-9]{10}",number) or number==account:
+            raise HTTPException(409,"La cuenta o el contacto cambió")
+        if data.mode not in ("auto","timed","closed"):
+            raise HTTPException(422,"Modo inválido")
+        with SessionLocal() as db:
+            thread=web_bot.thread(db,account,number)
+            if not thread:
+                existing=db.query(WhatsAppPilotMessage).filter_by(account=account,recipient=number).first()
+                if not existing:
+                    raise HTTPException(404,"Conversación inexistente")
+                thread=web_bot.new_thread(db,account,number,origin="outbound",now=time.time())
+            if data.mode=="closed":
+                web_bot.finish(db,thread)
+            else:
+                thread.mode=data.mode
+                thread.pause_until=time.time()+web_bot.PAUSE_SECONDS if data.mode=="timed" else 0
+                thread.updated_at=time.time()
+            db.commit()
+            response=web_bot.view(thread,time.time())
+        if data.mode!="auto":
+            for job_id,row in list(_jobs.items()):
+                if row.get("automatic") and row["recipient"]==number and row["status"]=="queued":
+                    _save_status(row,"unconfirmed")
+                    _jobs.pop(job_id,None)
         return response

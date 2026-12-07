@@ -31,6 +31,7 @@ let qr = '';
 let account = '';
 let recipient = '';
 let authorized = new Set();
+let acceptInbound = false;
 let expectedBot = '';
 let serverReady = false;
 let busy = false;
@@ -173,7 +174,7 @@ client.on('message', async m => {
   return;
  }
 
- if (!authorized.size) {
+ if (!authorized.size && !acceptInbound) {
   console.log('[wa] Contacto de prueba no configurado');
   return;
  }
@@ -236,18 +237,18 @@ client.on('message', async m => {
    authorized.has(sender)
   );
 
-  if (!authorized.has(sender)) {
+  if (!authorized.has(sender) && !acceptInbound) {
    console.log('[wa] Remitente no autorizado');
    return;
   }
 
-  await api('inbound', {
+  const inbound = await api('inbound', {
    provider_id: m.id._serialized,
    sender: sender,
    text: m.body.slice(0, 5000)
   });
 
-  console.log('[wa] Mensaje registrado en el servidor');
+  if (inbound.accepted === true) console.log('[wa] Mensaje registrado en el servidor');
 
  } catch (err) {
 
@@ -275,6 +276,7 @@ async function tick() {
 
   recipient = phone(state.recipient);
   authorized = new Set((Array.isArray(state.recipients) ? state.recipients : [recipient]).map(phone).filter(n => n && n !== phone(state.bot)));
+  acceptInbound = state.approved === true && state.accept_inbound === true;
   expectedBot = phone(state.bot);
   const wasReady = serverReady;
   serverReady = state.approved === true && reported.connection === 'ready' && connection === 'ready' && reported.account === account && Boolean(expectedBot && account === expectedBot);
@@ -359,7 +361,7 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 177 iniciado');
+console.log('[wa] Worker UI 180 iniciado');
 client.initialize().catch(err => {
 
  connection = 'error';

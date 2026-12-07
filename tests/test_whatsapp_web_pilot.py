@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting
+from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company
 
 actual_directory = p._directory
 
@@ -14,6 +14,10 @@ def isolated_history(monkeypatch):
     WhatsAppPilotAccount.__table__.create(engine)
     WhatsAppPilotAlert.__table__.create(engine)
     Contact.__table__.create(engine)
+    User.__table__.create(engine)
+    Company.__table__.create(engine)
+    UserPermission.__table__.create(engine)
+    UserCompanyAccess.__table__.create(engine)
     GlobalSetting.__table__.create(engine)
     monkeypatch.setattr(p, 'SessionLocal', sessionmaker(bind=engine))
     monkeypatch.setattr(p, '_directory', lambda: [])
@@ -278,5 +282,57 @@ def test_admin_delete_contact_and_scoped_history(monkeypatch):
 def test_delete_routes_require_admin():
     from app.routers.super_admin import require_super_admin
     for path in ("/history/delete","/directory/contact/{number}/delete","/alerts/delete-history"):
+        route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
+        assert any(d.call is require_super_admin for d in route.dependant.dependencies)
+
+
+def test_workspace_read_send_revoke_and_scope(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    with p.SessionLocal() as db:
+        user=User(username="operator_test",password_hash="not-a-real-password",role="operador",is_active=True)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        db.expunge(user)
+    assert p.workspace_access(user)["mode"]=="off"
+    with pytest.raises(HTTPException) as exc:
+        p.workspace_status(user)
+    assert exc.value.status_code==403
+    p.start(None)
+    try:
+        confirm_account("525550000000")
+        p.workspace_grant(user.id,p.WorkspaceGrant(mode="read"),None)
+        view=p.workspace_status(user)
+        assert view["access_mode"]=="read" and "qr" not in view and "approval_id" not in view
+        assert all(not c["can_send"] for c in view["contacts"])
+        with pytest.raises(HTTPException):
+            p.workspace_send(p.Outbound(text="blocked"),user)
+        with pytest.raises(HTTPException):
+            p.workspace_enroll(p.Enroll(contact_id=1,consent_confirmed=True),user)
+        p.workspace_grant(user.id,p.WorkspaceGrant(mode="send"),None)
+        job=p.workspace_send(p.Outbound(text="queued"),user)
+        p.workspace_grant(user.id,p.WorkspaceGrant(mode="read"),None)
+        assert p.poll(None)["job"] is None
+        assert p.history("525550000001",0,None)["messages"][-1]["status"]=="unconfirmed"
+        p.workspace_grant(user.id,p.WorkspaceGrant(mode="off"),None)
+        with pytest.raises(HTTPException):
+            p.workspace_history("525550000001",0,user)
+        with p.SessionLocal() as db:
+            db.add(UserPermission(user_id=user.id,permissions={"_configured":True,"_company_scope_configured":True}))
+            db.commit()
+        with pytest.raises(HTTPException) as exc:
+            p.workspace_grant(user.id,p.WorkspaceGrant(mode="send"),None)
+        assert exc.value.status_code==409
+    finally:
+        p.stop(None)
+
+def test_workspace_permissions_admin_only():
+    from app.routers.super_admin import require_super_admin
+    for path in ("/workspace/users","/workspace/users/{user_id}","/start","/stop","/approve-link"):
         route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
         assert any(d.call is require_super_admin for d in route.dependant.dependencies)

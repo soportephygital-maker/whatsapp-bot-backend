@@ -619,8 +619,7 @@ def delete_directory_contact(number: str, data: DeleteConfirmation, _=Depends(re
             value["contacts"]=[r for r in value.get("contacts",[]) if r["phone"]!=number]
             # A synced contact belongs to the shared core directory; remove it from
             # this workspace without deleting records used by other modules.
-            if current["id"]>0:
-                value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
+            value["excluded"]=sorted(set(value.get("excluded",[]))|{number})
             setting.value=value
             db.commit()
         _enrolled.pop(number,None)
@@ -820,6 +819,11 @@ def inbound(data: Inbound, _=Depends(_worker)):
             return {"accepted": False, "reason": "invalid_sender"}
         with SessionLocal() as db:
             stores=web_bot.selected_stores(db,account)
+        with SessionLocal() as db:
+            setting=db.get(GlobalSetting,DIRECTORY_KEY)
+            value=(setting.value or {}) if setting else {}
+            if number in value.get("excluded",[]) or any(r["phone"]==number and not r.get("active",True) for r in value.get("contacts",[])):
+                return {"accepted":False,"reason":"contact_disabled"}
         if number not in _authorized_contacts() and not stores:
             return {"accepted": False, "reason": "outside_scope"}
         now=time.time()
@@ -1043,6 +1047,7 @@ def _bot_job_allowed(row):
                     web_bot.effective_mode(thread,time.time()) in ("auto","closed"))
 
 class WebBotConfig(BaseModel):
+    account: str = Field(min_length=10,max_length=32)
     enabled: bool
     company_ids: list[int] = Field(default_factory=list,max_length=200)
 
@@ -1065,7 +1070,7 @@ def set_bot_config(data:WebBotConfig,_=Depends(require_super_admin)):
     _require_enabled()
     with _lock:
         account=_account()
-        if not account or not _state["bot"] or account!=_state["bot"] or not _active():
+        if not account or data.account!=account or not _state["bot"] or account!=_state["bot"] or not _active():
             raise HTTPException(409,"Vincula y autoriza la cuenta antes de configurar el chatbot")
         with SessionLocal() as db:
             ids=sorted(set(data.company_ids))

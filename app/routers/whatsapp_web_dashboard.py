@@ -68,14 +68,17 @@ JS = r"""
   const older=el('button','Cargar mensajes anteriores');older.hidden=true;
   const deleteConversation=el('button','Eliminar historial de este contacto'), deleteAllHistory=el('button','Eliminar todos los historiales de esta cuenta');
   const deletionStatus=el('p');deletionStatus.setAttribute('role','status');
-  chat.append(chatTitle,contactLabel,mode,deleteConversation,older,transcript,quick,input,send,deletionStatus);
+  const botState=el('p','Chatbot: consultando estado'),activateBot=el('button','Activar chatbot ahora'),pauseBot=el('button','Pausar chatbot 8 horas'),finishBot=el('button','Finalizar conversación'),botFeedback=el('p');
+  const botControls=el('div');botControls.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center';
+  botControls.append(activateBot,pauseBot,finishBot);botControls.hidden=!sendView;botFeedback.setAttribute('role','status');
+  chat.append(chatTitle,contactLabel,mode,botState,botControls,botFeedback,deleteConversation,older,transcript,quick,input,send,deletionStatus);
   const list=el('section');list.className='card';list.style.cssText='border:1px solid var(--ps-line,#2b587f);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0';
   const newChat=el('button','+ Nueva conversación');newChat.disabled=true;
   const search=el('input');search.placeholder='Buscar contacto';search.setAttribute('aria-label','Buscar contacto autorizado');search.style.cssText='width:100%;box-sizing:border-box;padding:9px';
   const contactsList=el('div');contactsList.style.cssText='display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto';
   const filter=el('select');filter.setAttribute('aria-label','Filtro de conversaciones');
   for(const label of ['Todas','Pendientes de respuesta']){const option=el('option',label);option.value=label;filter.append(option)}
-  let activeRecipient='', currentMessages=[], contacts=[], connected=false, sending=false;
+  let activeRecipient='', currentMessages=[], contacts=[], connected=false, sending=false, botEnabled=false, botBusy=false;
   let historyRows=[], historyFor='', nextBefore=null, historyLoading=false, historyRevision='', historyGeneration=0, deletingHistory=false;
   const canSend=()=>sendView&&connected&&contacts.some(c=>c.phone===activeRecipient&&c.can_send);
   function contactTitle(c){return [c.name,c.company,c.store,c.position].filter(Boolean).join(' · ')}
@@ -298,7 +301,36 @@ JS = r"""
    }catch(e){permissionsFeedback.textContent=e.message}
   }
   reloadPermissions.onclick=loadPermissions;permissions.ontoggle=()=>{if(permissions.open)loadPermissions()};
-  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection,permissions,alerts);
+  const botSettings=el('details'),botSettingsTitle=el('summary','Chatbot · Empresas seleccionadas'),botEnable=el('input'),botCompanies=el('div'),botSave=el('button','Guardar configuración del chatbot'),botConfigFeedback=el('p');
+  botEnable.type='checkbox';botEnable.style.cssText='width:auto';const botEnableLabel=el('label');botEnableLabel.append(botEnable,document.createTextNode(' Activar chatbot de WhatsApp Web'));
+  botSettings.append(botSettingsTitle,el('p','El cliente que inicia la conversación recibe el flujo de las empresas seleccionadas. Si iniciamos desde Phygital, el chatbot permanece en pausa 8 horas. No se envían mensajes de bienvenida sin un mensaje entrante. Desactiva la respuesta automática del puente Android si usa la misma cuenta para evitar respuestas duplicadas.'),botEnableLabel,botCompanies,botSave,botConfigFeedback);
+  let configAccount='', configLoaded=false;
+  async function loadBotConfig(){
+   if(!adminView||panel!==container)return;
+   try{const d=await api('pilot/bot/config');if(panel!==container)return;
+    configAccount=d.account;configLoaded=true;botEnable.checked=d.enabled;
+    botCompanies.replaceChildren(...d.companies.map(c=>{const label=el('label');label.style.cssText='display:flex;align-items:center;gap:8px;margin:8px 0';const cb=el('input');cb.type='checkbox';cb.style.width='auto';cb.value=String(c.id);cb.checked=d.company_ids.includes(c.id);label.append(cb,document.createTextNode(c.name));return label}));
+    botConfigFeedback.textContent=d.enabled?'Chatbot habilitado':'Chatbot deshabilitado';
+   }catch(e){botConfigFeedback.textContent=e.message}
+  }
+  botSettings.ontoggle=()=>{if(botSettings.open)loadBotConfig()};
+  botSave.onclick=async()=>{
+   if(!configLoaded||configAccount!==viewAccount){botConfigFeedback.textContent='Actualiza la configuración de la cuenta.';return}
+   const company_ids=Array.from(botCompanies.querySelectorAll('input:checked')).map(n=>Number(n.value));
+   if(botEnable.checked&&!company_ids.length){botConfigFeedback.textContent='Selecciona al menos una empresa.';return}
+   if(botEnable.checked&&!window.confirm('¿Activar respuestas automáticas para mensajes entrantes de esta cuenta? Confirma que el chatbot Android no responderá desde la misma cuenta.'))return;
+   botSave.disabled=true;
+   try{await api('pilot/bot/config','PUT',{enabled:botEnable.checked,company_ids,account:configAccount});await loadBotConfig();await refresh()}catch(e){botConfigFeedback.textContent=e.message}finally{botSave.disabled=false}
+  };
+  async function changeBotMode(next){
+   if(!sendView||botBusy||!activeRecipient||!viewAccount)return;
+   const account=viewAccount,recipient=activeRecipient;
+   if(next==='closed'&&!window.confirm('¿Finalizar esta conversación? El próximo mensaje entrante iniciará una nueva sesión. No se borrará el historial ni cerrarán tickets.'))return;
+   botBusy=true;
+   try{await api('pilot/workspace/bot-mode','PUT',{account,recipient,mode:next});botFeedback.textContent=next==='auto'?'Chatbot habilitado para el siguiente mensaje entrante.':next==='timed'?'Pausa de ocho horas registrada.':'Conversación finalizada.';await refresh()}catch(e){botFeedback.textContent=e.message}finally{botBusy=false;renderChat()}
+  }
+  activateBot.onclick=()=>changeBotMode('auto');pauseBot.onclick=()=>changeBotMode('timed');finishBot.onclick=()=>changeBotMode('closed');
+  const settings=el('details');const settingsTitle=el('summary','Configuración de WhatsApp');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection,permissions,botSettings,alerts);
   settings.hidden=!adminView;
   for(const n of [manage,directoryPanel,deleteAllHistory,deleteConversation])n.hidden=!adminView;
   for(const n of [newChat,newContact,quick,input,send])n.hidden=!sendView;
@@ -354,6 +386,12 @@ JS = r"""
   older.onclick=()=>{if(nextBefore)loadHistory(nextBefore).catch(showHistoryError)};
   function renderChat(){
     const selected=contacts.find(c=>c.phone===activeRecipient);
+    const botMode=selected?.bot_mode||'new';
+    const origin=selected?.origin==='outbound'?'Iniciada por Phygital':selected?.origin==='inbound'?'Iniciada por cliente':'Sin origen registrado';
+    botState.textContent=!selected?'Selecciona una conversación':origin+' · '+(!botEnabled?'Chatbot general desactivado':botMode==='timed'?'Chatbot en pausa hasta '+new Date(selected.pause_until*1000).toLocaleString():botMode==='closed'?'Conversación finalizada':botMode==='auto'?'Chatbot habilitado (sujeto a empresa y atención humana)':'Chatbot según el próximo mensaje');
+    activateBot.disabled=botBusy||!selected||!botEnabled||botMode==='auto';
+    pauseBot.disabled=botBusy||!selected;
+    finishBot.disabled=botBusy||!selected||botMode==='closed';
     contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
     chatTitle.textContent=selected?selected.name:'Conversación de prueba';
     send.disabled=!canSend()||sending;input.disabled=!canSend();quick.disabled=!canSend();
@@ -382,7 +420,7 @@ JS = r"""
     const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';resetHistory()}
     const nextApproval=d.approval_id||'';if(approvalId!==nextApproval){approvalId=nextApproval;confirmNumber.value='';approvalFeedback.textContent=''}
     candidate=d.pending_account||'';approval.hidden=!approvalId||!candidate;detected.textContent='Cuenta detectada: +'+candidate;confirmLink.disabled=approving||!approvalId;if(!approval.hidden)settings.open=true;
-    start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];
+    start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];botEnabled=Boolean(d.automatic_replies);
     if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
     if(alerts.open&&Date.now()-alertAt>=15000)await loadAlerts();

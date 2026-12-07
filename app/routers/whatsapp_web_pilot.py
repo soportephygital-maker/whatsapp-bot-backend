@@ -12,9 +12,11 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
+from ..auth import get_current_user
+from ..services.user_access import allowed_company_ids
 from ..services import whatsapp_central
 from ..database import SessionLocal
-from ..models import Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert
+from ..models import User, Company, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
@@ -819,7 +821,8 @@ def poll(_=Depends(_worker)):
             return {"job":None}
         allowed = _authorized_contacts()
         for row in list(_jobs.values()):
-            if row["status"]=="queued" and row["recipient"] not in allowed:
+            if row["status"]=="queued" and (row["recipient"] not in allowed or
+                    (row.get("actor_id") is not None and _workspace_mode_by_id(row["actor_id"]) != "send")):
                 _save_status(row, "unconfirmed")
                 _jobs.pop(row["id"], None)
                 continue
@@ -837,3 +840,130 @@ def result(data: Result, _=Depends(_worker)):
         _save_status(row, "accepted_by_client" if data.accepted and data.provider_id else "unconfirmed")
         _jobs.pop(data.job_id)
         return {"status":row["status"]}
+
+
+# The linked device is a single shared inbox. Granting access never changes the
+# existing core company permissions, and no scoped user may see a wider inbox.
+WORKSPACE_ACCESS_KEY = "wa_workspace_user_access_v1"
+
+def _workspace_scope_ok(db, user):
+    allowed = allowed_company_ids(db,user)
+    if allowed is None:
+        return True
+    companies = {r[0] for r in db.query(Company.id).all()}
+    return bool(companies and companies.issubset(allowed))
+
+def _workspace_mode(db, user):
+    if not user or not user.is_active:
+        return "off"
+    if user.username=="admin" and user.role=="admin":
+        return "admin"
+    if not _workspace_scope_ok(db,user):
+        return "off"
+    setting=db.get(GlobalSetting,WORKSPACE_ACCESS_KEY)
+    grant=(setting.value or {}).get("users",{}).get(str(user.id),{}) if setting else {}
+    if grant.get("username") != user.username:
+        return "off"
+    mode=grant.get("mode","off")
+    return mode if mode in ("read","send") else "off"
+
+def _workspace_mode_by_id(user_id):
+    with SessionLocal() as db:
+        return _workspace_mode(db,db.get(User,user_id))
+
+def _workspace_require(user, sending=False):
+    mode=_workspace_mode_by_id(user.id)
+    if mode=="off" or (sending and mode not in ("admin","send")):
+        raise HTTPException(403,"No tienes autorización para esta operación de WhatsApp")
+    return mode
+
+class WorkspaceGrant(BaseModel):
+    mode: str
+
+@router.get("/workspace/access")
+def workspace_access(user: User=Depends(get_current_user)):
+    with _lock:
+        mode=_workspace_mode_by_id(user.id)
+        return {"mode":mode,"enabled":mode!="off"}
+
+@router.get("/workspace/users")
+def workspace_users(_=Depends(require_super_admin)):
+    with _lock, SessionLocal() as db:
+        setting=db.get(GlobalSetting,WORKSPACE_ACCESS_KEY)
+        grants=(setting.value or {}).get("users",{}) if setting else {}
+        users=db.query(User).filter(User.username!="admin").order_by(User.username).all()
+        return {"users":[{"id":u.id,"username":u.username,"role":u.role,"active":u.is_active,
+                          "scope_ok":_workspace_scope_ok(db,u),"mode":_workspace_mode(db,u),
+                          "configured_mode":grants.get(str(u.id),{}).get("mode","off")
+                          if grants.get(str(u.id),{}).get("username")==u.username else "off"} for u in users]}
+
+@router.put("/workspace/users/{user_id}")
+def workspace_grant(user_id: int,data: WorkspaceGrant,_=Depends(require_super_admin)):
+    if data.mode not in ("off","read","send"):
+        raise HTTPException(422,"Permiso inválido")
+    with _lock, SessionLocal() as db:
+        user=db.get(User,user_id)
+        if not user or user.username=="admin":
+            raise HTTPException(404,"Usuario no encontrado")
+        if data.mode!="off" and (not user.is_active or not _workspace_scope_ok(db,user)):
+            raise HTTPException(409,"La bandeja es compartida; el usuario requiere acceso a todas las empresas y estar activo")
+        setting=db.get(GlobalSetting,WORKSPACE_ACCESS_KEY)
+        if setting is None:
+            setting=GlobalSetting(key=WORKSPACE_ACCESS_KEY)
+            db.add(setting)
+        value=dict(setting.value or {})
+        grants=dict(value.get("users",{}))
+        if data.mode=="off":
+            grants.pop(str(user_id),None)
+        else:
+            grants[str(user_id)]={"username":user.username,"mode":data.mode,"updated_at":time.time()}
+        value["users"]=grants
+        setting.value=value
+        db.commit()
+    return {"mode":data.mode}
+
+@router.get("/workspace/status")
+def workspace_status(user: User=Depends(get_current_user)):
+    with _lock:
+        mode=_workspace_require(user)
+        snapshot=status(None)
+        if mode=="admin":
+            return {**snapshot,"access_mode":mode}
+        # Explicit whitelist; never disclose QR, approval token or admin diagnostics.
+        return {"access_mode":mode,"enabled":snapshot.get("enabled",False),
+                "connected":snapshot.get("connected",False),"connection":"ready" if snapshot.get("connected") else "offline",
+                "account":snapshot.get("account",""),"messages":snapshot.get("messages",[]),
+                "contacts":[{**c,"can_send":bool(mode=="send" and c.get("can_send"))} for c in snapshot.get("contacts",[])]}
+
+@router.get("/workspace/history")
+def workspace_history(recipient: str,before: int=0,user: User=Depends(get_current_user)):
+    with _lock:
+        _workspace_require(user)
+        return history(recipient,before,None)
+
+@router.get("/workspace/directory")
+def workspace_directory(user: User=Depends(get_current_user)):
+    with _lock:
+        _workspace_require(user,sending=True)
+        return directory(None)
+
+@router.post("/workspace/contact")
+def workspace_create_contact(data: DirectoryContact,user: User=Depends(get_current_user)):
+    with _lock:
+        _workspace_require(user,sending=True)
+        return create_directory_contact(data,None)
+
+@router.post("/workspace/enroll")
+def workspace_enroll(data: Enroll,user: User=Depends(get_current_user)):
+    with _lock:
+        _workspace_require(user,sending=True)
+        return enroll(data,None)
+
+@router.post("/workspace/send")
+def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
+    with _lock:
+        mode=_workspace_require(user,sending=True)
+        response=send(data,None)
+        if mode!="admin":
+            _jobs[response["id"]]["actor_id"]=user.id
+        return response

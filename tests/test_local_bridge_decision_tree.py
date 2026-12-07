@@ -101,3 +101,45 @@ def test_router_exact_mode_requires_full_normalized_message():
 
     assert match_response_with_action(tree, 'inicio', 'Soporte técnico')[0] is True
     assert match_response_with_action(tree, 'inicio', 'Necesito soporte técnico')[0] is False
+
+
+def test_iqos_identity_uses_configured_root_and_guided_choices():
+    from app.routers.ticketed_local_bridge import _entry_node, _entry_prompt
+    from app.services.iqos_tree import iqos_decision_tree
+    tree = iqos_decision_tree()
+    tree['nodos']['inicio']['mensaje'] = 'Bienvenido a soporte personalizado.'
+    assert _entry_node(tree) == 'inicio'
+    prompt = _entry_prompt(tree, name='Juan')
+    assert 'Bienvenido a soporte personalizado.' in prompt
+    assert 'Corner' in prompt and 'Isla' in prompt
+    assert 'ASESOR' in prompt
+    assert match_response_with_action(tree,'inicio','Corner')[2]=='corner_equipo'
+    assert match_response_with_action(tree,'inicio','Isla')[2]=='isla_equipo'
+
+
+def test_iqos_live_numbering_alignment_preserves_diagnostic_branches():
+    from copy import deepcopy
+    from app.routers.iqos_support import align_iqos_equipment_choices
+    from app.services.iqos_tree import iqos_decision_tree
+    tree=iqos_decision_tree()
+    options=tree['nodos']['inicio']['opciones']
+    options[1]['respuesta']='Perfecto, revisemos el Corner. ¿Con qué necesitas apoyo?\n1) Pantalla\n2) Audio\n3) Sensores / interacciones'
+    options[2]['respuesta']='Perfecto, revisemos la Isla. ¿Con qué necesitas apoyo?\n1) Pantalla\n2) Audio\n3) Sensores / interacciones\n4) Tableta'
+    original=deepcopy(tree)
+    updated=align_iqos_equipment_choices(tree)
+    assert tree==original
+    for node in ('corner_equipo','isla_equipo'):
+        assert match_response_with_action(updated,node,'1')[2]=='pantalla_estado'
+        assert match_response_with_action(updated,node,'2')[2]=='audio_fuerte'
+        assert match_response_with_action(updated,node,'3')[2]=='sensores_tipo'
+    assert not match_response_with_action(updated,'corner_equipo','4')[0]
+    assert match_response_with_action(updated,'isla_equipo','4')[2]=='tableta_tipo'
+    assert updated['nodos']['pantalla_estado']==original['nodos']['pantalla_estado']
+    assert align_iqos_equipment_choices(updated)==updated
+
+
+def test_coppel_custom_menu_remains_preferred_and_personalized():
+    from app.routers.ticketed_local_bridge import _entry_node, _entry_prompt
+    tree={'nodo_raiz':'inicio','nodos':{'inicio':{'mensaje':'Identificación'},'menu':{'mensaje':'Gracias, [NOMBRE].\n1) Reportar problema'}}}
+    assert _entry_node(tree)=='menu'
+    assert _entry_prompt(tree,name='Juan')=='Gracias, Juan.\n1) Reportar problema'

@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -64,3 +66,59 @@ def apply_iqos_template(
     ))
     db.commit()
     return {'status': 'ok', 'structure': company.decision_tree}
+
+
+def align_iqos_equipment_choices(tree: dict) -> dict:
+    """Correct the two known equipment menus without replacing custom trees."""
+    updated = deepcopy(tree)
+    nodes = updated.get('nodos') or {}
+    root = nodes.get(updated.get('nodo_raiz', 'inicio')) or {}
+    expected = {
+        'corner_equipo': ['pantalla_estado', 'audio_fuerte', 'sensores_tipo'],
+        'isla_equipo': ['pantalla_estado', 'audio_fuerte', 'sensores_tipo', 'tableta_tipo'],
+    }
+    labels = {'pantalla_estado':'Pantalla', 'audio_fuerte':'Audio',
+              'sensores_tipo':'Sensores / interacciones', 'tableta_tipo':'Tableta'}
+    for parent in root.get('opciones', []):
+        key = parent.get('siguiente')
+        if key not in expected:
+            continue
+        order = expected[key]
+        # Only repair the exact menu layout reported in production. If an
+        # administrator has changed its wording/order, leave it untouched.
+        advertised = '\n'.join(f'{i}) {labels[dest]}' for i,dest in enumerate(order,1))
+        if advertised not in str(parent.get('respuesta') or ''):
+            continue
+        node = nodes.get(key) or {}
+        options = node.get('opciones') or []
+        by_dest = {o.get('siguiente'):o for o in options if isinstance(o,dict)}
+        if not all(dest in by_dest for dest in order):
+            continue
+        extras = [o for o in options if o.get('siguiente') not in labels]
+        aligned = []
+        for i,dest in enumerate(order,1):
+            option = dict(by_dest[dest])
+            commands = [v.strip() for v in str(option.get('comando') or '').split(',') if v.strip() and not v.strip().isdigit()]
+            option['comando'] = ', '.join([str(i),*commands])
+            aligned.append(option)
+        node['opciones'] = aligned + extras
+        node['mensaje'] = '¿Qué equipo presenta el problema?\n' + advertised
+    return updated
+
+
+def ensure_iqos_guided_alignment(db: Session) -> bool:
+    marker_key = 'iqos_guided_alignment_v181'
+    if db.get(GlobalSetting, marker_key):
+        return False
+    backups = {}
+    for company in db.query(Company).all():
+        if not _looks_like_iqos(company):
+            continue
+        original = company.decision_tree or {}
+        updated = align_iqos_equipment_choices(original)
+        if original != updated:
+            backups[str(company.id)] = original
+            company.decision_tree = updated
+    db.add(GlobalSetting(key=marker_key, value={'original_trees': backups, 'applied': True}, updated_by='system'))
+    db.commit()
+    return bool(backups)

@@ -824,13 +824,14 @@ def inbound(data: Inbound, _=Depends(_worker)):
             value=(setting.value or {}) if setting else {}
             if number in value.get("excluded",[]) or any(r["phone"]==number and not r.get("active",True) for r in value.get("contacts",[])):
                 return {"accepted":False,"reason":"contact_disabled"}
-        if number not in _authorized_contacts() and not stores:
+        authorized = number in _authorized_contacts()
+        if not authorized and not stores:
             return {"accepted": False, "reason": "outside_scope"}
         now=time.time()
         if not _save_message({"id":data.provider_id,"direction":"inbound","recipient":number,"text":data.text,"status":"received","at":now}):
             return {"accepted":True,"duplicate":True}
         with SessionLocal() as db:
-            thread=web_bot.register_inbound(db,account,number,now)
+            thread=web_bot.register_inbound(db,account,number,now,admit=bool(stores and not authorized))
             mode=web_bot.effective_mode(thread,now)
             db.commit()
         if not stores or mode!="auto" or len(_jobs)>=100:

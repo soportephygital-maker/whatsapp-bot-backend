@@ -403,6 +403,28 @@ def _render_placeholders(text: str, *, name: str = '', code: str = '') -> str:
     return value
 
 
+def _entry_node(tree: dict) -> str:
+    nodes = tree.get('nodos') or tree.get('nodes') or {}
+    root = local_bridge._root_state(tree)
+    return 'menu' if isinstance(nodes.get('menu'), dict) else root
+
+
+def _entry_prompt(tree: dict, *, name: str = '') -> str:
+    """Use the actual configured node, not a nonexistent hard-coded menu."""
+    nodes = tree.get('nodos') or tree.get('nodes') or {}
+    state = _entry_node(tree)
+    node = nodes.get(state) or tree.get(state) or {}
+    text = str(node.get('mensaje') or node.get('message') or '').strip()
+    options = node.get('opciones') or []
+    destinations = {o.get('siguiente') for o in options if isinstance(o, dict)} if isinstance(options, list) else set()
+    if state != 'menu' and {'corner_equipo', 'isla_equipo'}.issubset(destinations):
+        text = text or '¿En qué tipo de instalación se presenta el problema?'
+        text += '\n\n🏪 *Corner*\n🏝️ *Isla*\n\nResponde Corner o Isla para continuar.'
+        if any(isinstance(o, dict) and o.get('accion') == 'human_help' for o in options):
+            text += '\n👤 Si necesitas atención humana, escribe ASESOR.'
+    return _render_placeholders(text or '¿En qué puedo ayudarte?', name=name)
+
+
 def _ticket_for_conversation(
     db: Session,
     *,
@@ -957,9 +979,8 @@ def ticketed_local_inbound(
             _set_reply(db, result, message, effective_data, conversation=conversation, company=company, store=store)
             result['action'] = 'repeat_issue_confirmation'
         else:
-            conversation.state = 'menu'
-            menu_message = str((tree.get('nodos') or {}).get('menu', {}).get('mensaje') or 'Gracias. ¿En qué puedo ayudarte?')
-            menu_message = _render_placeholders(menu_message, name=name)
+            conversation.state = _entry_node(tree)
+            menu_message = _entry_prompt(tree, name=name)
             _set_reply(db, result, menu_message, effective_data, conversation=conversation, company=company, store=store)
             result['action'] = 'capture_name'
         result.update({
@@ -974,10 +995,9 @@ def ticketed_local_inbound(
         answer = normalize(effective_data.text)
         existing_ticket = _store_duplicate_candidate(db, conversation)
         if not existing_ticket:
-            conversation.state = 'menu'
+            conversation.state = _entry_node(tree)
             name = _conversation_name(db, conversation.id)
-            message = str((tree.get('nodos') or {}).get('menu', {}).get('mensaje') or '¿En qué puedo ayudarte?')
-            message = _render_placeholders(message, name=name)
+            message = _entry_prompt(tree, name=name)
             _set_reply(db, result, message, effective_data, conversation=conversation, company=company, store=store)
             result['action'] = 'store_duplicate_candidate_missing'
             db.commit()
@@ -993,14 +1013,11 @@ def ticketed_local_inbound(
             )
             result['action'] = 'store_duplicate_same_issue'
         elif answer in {'2', 'no', 'otro', 'otro problema', 'diferente', 'es diferente'}:
-            conversation.state = 'menu'
+            conversation.state = _entry_node(tree)
             name = _conversation_name(db, conversation.id)
             message = (
                 '✅ Entendido. Lo trataré como un problema diferente y podremos levantar un ticket nuevo.\n\n'
-                + _render_placeholders(
-                    str((tree.get('nodos') or {}).get('menu', {}).get('mensaje') or '¿En qué puedo ayudarte?'),
-                    name=name,
-                )
+                + _entry_prompt(tree, name=name)
             )
             result['action'] = 'store_duplicate_different_issue'
         else:
@@ -1016,8 +1033,8 @@ def ticketed_local_inbound(
     if pre_state == STORE_DUPLICATE_UPDATE_STATE:
         existing_ticket = _store_duplicate_candidate(db, conversation)
         if not existing_ticket:
-            conversation.state = 'menu'
-            message = 'No pude recuperar el ticket anterior. Continuemos con un reporte nuevo.'
+            conversation.state = _entry_node(tree)
+            message = 'No pude recuperar el ticket anterior. Continuemos con un reporte nuevo.\n\n' + _entry_prompt(tree, name=_conversation_name(db, conversation.id))
             _set_reply(db, result, message, effective_data, conversation=conversation, company=company, store=store)
             result['action'] = 'store_duplicate_update_missing'
             db.commit()
@@ -1108,10 +1125,9 @@ def ticketed_local_inbound(
             )
             result['action'] = 'repeat_issue_confirmed'
         elif answer in {'2', 'no', 'otro', 'otro problema', 'diferente'}:
-            conversation.state = 'menu'
+            conversation.state = _entry_node(tree)
             name = _conversation_name(db, conversation.id)
-            message = str((tree.get('nodos') or {}).get('menu', {}).get('mensaje') or '¿En qué puedo ayudarte?')
-            message = _render_placeholders(message, name=name)
+            message = _entry_prompt(tree, name=name)
             result['action'] = 'repeat_issue_different'
         else:
             message = (
@@ -1133,11 +1149,19 @@ def ticketed_local_inbound(
         db.commit()
         return result
 
+    if pre_state in {root, 'menu'} and _entry_node(tree) != 'menu' and action_base.startswith('no_match'):
+        # Recover legacy sessions that landed in a nonexistent menu.
+        conversation.state = _entry_node(tree)
+        _set_reply(db, result, _entry_prompt(tree, name=_conversation_name(db, conversation.id)),
+                   effective_data, conversation=conversation, company=company, store=store)
+        result['action'] = 'guided_entry_retry'
+        db.commit()
+        return result
+
     if pre_state == root and action_base.startswith('no_match'):
         name = _remember_customer_name(current_inbound, effective_data.text)
-        menu_message = str((tree.get('nodos') or {}).get('menu', {}).get('mensaje') or 'Gracias. ¿En qué puedo ayudarte?')
-        menu_message = _render_placeholders(menu_message, name=name)
-        conversation.state = 'menu'
+        menu_message = _entry_prompt(tree, name=name)
+        conversation.state = _entry_node(tree)
         _set_reply(
             db,
             result,

@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company
+from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company, Store, WhatsAppWebThread
 
 actual_directory = p._directory
 
@@ -13,9 +13,11 @@ def isolated_history(monkeypatch):
     WhatsAppPilotMessage.__table__.create(engine)
     WhatsAppPilotAccount.__table__.create(engine)
     WhatsAppPilotAlert.__table__.create(engine)
+    WhatsAppWebThread.__table__.create(engine)
     Contact.__table__.create(engine)
     User.__table__.create(engine)
     Company.__table__.create(engine)
+    Store.__table__.create(engine)
     UserPermission.__table__.create(engine)
     UserCompanyAccess.__table__.create(engine)
     GlobalSetting.__table__.create(engine)
@@ -336,3 +338,86 @@ def test_workspace_permissions_admin_only():
     for path in ("/workspace/users","/workspace/users/{user_id}","/start","/stop","/approve-link"):
         route=next(r for r in p.router.routes if r.path=="/api/whatsapp-web/pilot"+path)
         assert any(d.call is require_super_admin for d in route.dependant.dependencies)
+
+
+def test_web_chatbot_inbound_and_manual_window(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    account="525550000000"
+    manual="525550000001"
+    incoming="525550000009"
+    with p.SessionLocal() as db:
+        company=Company(company_key="web-test",name="Empresa seleccionada")
+        db.add(company)
+        db.flush()
+        store=Store(company_id=company.id,name="Tienda")
+        db.add(store)
+        db.commit()
+        company_id,store_id=company.id,store.id
+        admin=User(username="admin",password_hash="test",role="admin",is_active=True)
+        db.add(admin)
+        db.commit()
+        db.refresh(admin)
+        db.expunge(admin)
+    calls=[]
+    def fake_tree(db,account,recipient,provider_id,text,stores,now):
+        calls.append((recipient,provider_id,stores))
+        return {"should_reply":True,"reply_text":"respuesta de prueba"}
+    monkeypatch.setattr(p.web_bot,"run_tree",fake_tree)
+    p.start(None)
+    try:
+        confirm_account(account)
+        # No unknown intake before explicitly enabling and selecting a company.
+        assert not p.inbound(p.Inbound(provider_id="before",sender=incoming,text="hola"),None)["accepted"]
+        p.set_bot_config(p.WebBotConfig(account=account,enabled=True,company_ids=[company_id]),None)
+        p.inbound(p.Inbound(provider_id="first",sender=incoming,text="hola"),None)
+        assert calls==[(incoming,"first",[store_id])]
+        job=p.poll(None)["job"]
+        assert job["recipient"]==incoming and job["text"]=="respuesta de prueba"
+        p.result(p.Result(job_id=job["id"],accepted=True,provider_id="bot1"),None)
+        p.inbound(p.Inbound(provider_id="first",sender=incoming,text="hola"),None)
+        assert len(calls)==1 and p.poll(None)["job"] is None
+        # First manual send begins the fixed window.
+        manual_job=p.send(p.Outbound(text="hola desde Phygital",recipient=manual),None)
+        p.poll(None)
+        p.result(p.Result(job_id=manual_job["id"],accepted=True,provider_id="human1"),None)
+        with p.SessionLocal() as db:
+            thread=p.web_bot.thread(db,account,manual)
+            deadline=thread.pause_until
+            assert thread.origin=="outbound" and deadline>p.time.time()+28700
+        p.inbound(p.Inbound(provider_id="manualreply",sender=manual,text="respuesta"),None)
+        assert len(calls)==1
+        assert p.poll(None)["job"] is None
+        p.stop(None)
+        p.start(None)
+        confirm_account(account)
+        p.inbound(p.Inbound(provider_id="afterrestart",sender=manual,text="otra respuesta"),None)
+        assert len(calls)==1
+        with p.SessionLocal() as db:
+            assert p.web_bot.thread(db,account,manual).pause_until==deadline
+        p.set_bot_mode(p.WebBotMode(account=account,recipient=manual,mode="auto"),admin)
+        p.inbound(p.Inbound(provider_id="override",sender=manual,text="ayuda"),None)
+        assert len(calls)==2
+        p.set_bot_mode(p.WebBotMode(account=account,recipient=manual,mode="closed"),admin)
+        assert p.poll(None)["job"] is None
+        p.inbound(p.Inbound(provider_id="newafterclose",sender=manual,text="hola"),None)
+        assert len(calls)==3
+        assert p.poll(None)["job"]["recipient"]==manual
+    finally:
+        p.stop(None)
+
+def test_web_chatbot_deadline_fixed_and_scoped():
+    with p.SessionLocal() as db:
+        a=p.web_bot.manual_send(db,"525550000000","525550000001",100)
+        db.commit()
+        assert a.pause_until==28900
+        assert p.web_bot.effective_mode(a,28899)=="timed"
+        assert p.web_bot.effective_mode(a,28900)=="auto"
+        p.web_bot.manual_send(db,"525550000000","525550000001",200)
+        db.commit()
+        assert a.pause_until==28900
+        assert p.web_bot.thread(db,"525550000008","525550000001") is None

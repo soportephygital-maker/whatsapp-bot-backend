@@ -675,7 +675,7 @@ def directory_template(_=Depends(require_super_admin)):
     guide.append(["Número: 10 dígitos mexicanos o +52 seguido de 10 dígitos; como texto."])
     guide.append(["Tienda, Puesto y Nombre: obligatorios. Notas: opcionales."])
     guide.append(["Una fila por número. Sin fórmulas. Máximo 2000 contactos y 2 MB."])
-    guide.append(["Importar no autoriza envíos. Habilitar individualmente con consentimiento."])
+    guide.append(["Importar no envía mensajes. Los usuarios con permiso de envío pueden seleccionar contactos individualmente."])
     guide.column_dimensions["A"].width = 100
     payload = BytesIO()
     wb.save(payload)
@@ -715,14 +715,18 @@ def enroll(data: Enroll, _=Depends(require_super_admin)):
     _require_enabled()
     if not data.consent_confirmed:
         raise HTTPException(422, "Confirma que el contacto aceptó participar en la prueba")
+    return _open_directory_contact(data.contact_id)
+
+def _open_directory_contact(contact_id: int):
+    _require_enabled()
     with _lock:
         if not _active() or _state["connection"] != "ready":
             raise HTTPException(409, "Worker no conectado")
-        row = next((r for r in _directory() if r["id"] == data.contact_id), None)
+        row = next((r for r in _directory() if r["id"] == contact_id), None)
         if not row or row["phone"] == _state["bot"]:
             raise HTTPException(403, "Contacto no autorizado")
         if row["phone"] not in _enrolled and len(_enrolled) >= MAX_CONTACTS:
-            raise HTTPException(429, "Límite de contactos de prueba alcanzado")
+            raise HTTPException(429, "Límite de contactos habilitados por sesión alcanzado")
         _enrolled[row["phone"]] = row["id"]
         return {"contact": row}
 
@@ -1024,11 +1028,14 @@ def workspace_create_contact(data: DirectoryContact,user: User=Depends(get_curre
         _workspace_require(user,sending=True)
         return create_directory_contact(data,None)
 
+class OpenDirectoryContact(BaseModel):
+    contact_id: int
+
 @router.post("/workspace/enroll")
-def workspace_enroll(data: Enroll,user: User=Depends(get_current_user)):
+def workspace_enroll(data: OpenDirectoryContact,user: User=Depends(get_current_user)):
     with _lock:
         _workspace_require(user,sending=True)
-        return enroll(data,None)
+        return _open_directory_contact(data.contact_id)
 
 @router.post("/workspace/send")
 def workspace_send(data: Outbound,user: User=Depends(get_current_user)):

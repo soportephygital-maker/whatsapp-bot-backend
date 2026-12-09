@@ -19,3 +19,19 @@ def test_whatsapp_uses_dashboard_workspace():
     assert "document.body.append(container)" not in JS
     assert "observer.observe(host,{childList:true})" in JS
     assert "aria-current','page'" in JS
+
+
+def test_mobile_support_card_is_creation_only_and_checks_existing_account():
+    import inspect
+    from app.routers import dashboard_email_milestone_patch
+    source = inspect.getsource(dashboard_email_milestone_patch._js)
+    section = source.split('async function injectMobileSupportAccount97(){',1)[1].split('async function showChatPhotos99',1)[0]
+    assert "root?.querySelector('#createUserBtn')" in section
+    assert "rows=await api('/api/auth/usuarios')" in section
+    assert "rows.some(u=>String(u.username||'').trim().toLowerCase()==='soporte')" in section
+    assert "create.after(box)" in section
+    assert "api('/api/auth/crear-usuario'" in section
+    assert "/api/auth/soporte/activar" not in section
+    assert "MutationObserver" not in section
+    assert "DOMContentLoaded" not in section
+    assert "root.querySelector('#createUserBtn')!==create" in section

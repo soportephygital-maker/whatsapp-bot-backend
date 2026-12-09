@@ -35,7 +35,7 @@ JS = r"""
   const qr=el('img');qr.alt='QR de vinculación';qr.hidden=true;qr.width=240;
   
   
-  const instructions=el('p','Sesión central de prueba en Render. Escanea el QR desde WhatsApp Business. Las computadoras autorizadas comparten el mismo panel. Solo texto a contactos de prueba habilitados individualmente.');
+  const instructions=el('p','Sesión central de WhatsApp Business. Escanea el QR desde el teléfono. Los usuarios autorizados comparten el mismo panel y pueden iniciar conversaciones individualmente según sus permisos.');
   const start=el('button','Vincular WhatsApp');start.onclick=async()=>{try{await api('pilot/start','POST');await refresh()}catch(e){status.textContent=e.message}};
   const stop=el('button','Detener piloto');stop.onclick=async()=>{try{await api('pilot/stop','POST');await refresh()}catch(e){status.textContent=e.message}};
   const manual=el('a','Abrir WhatsApp Web oficial');manual.href='https://web.whatsapp.com/';manual.target='_blank';manual.rel='noopener noreferrer';
@@ -58,7 +58,7 @@ JS = r"""
   const chat=el('section');chat.className='card';chat.style.cssText='display:flex;flex-direction:column;gap:10px;min-width:0;margin:0';
   input.style.cssText='width:100%;box-sizing:border-box;min-height:64px;resize:vertical;border:1px solid #aaa;border-radius:8px;padding:10px';
   send.style.cssText='background:#176c50;color:white;border:0;border-radius:8px;padding:12px';
-  const chatTitle=el('h3','Conversación de prueba'), contactLabel=el('p','Contacto autorizado pendiente');
+  const chatTitle=el('h3','Conversación'), contactLabel=el('p','Contacto autorizado pendiente');
   const quick=el('select');quick.setAttribute('aria-label','Mensaje rápido');quick.style.cssText='width:100%;padding:8px';
   for(const [label,value] of [['Mensajes rápidos',''],['Saludo de soporte','Hola, te contactamos del equipo de soporte Phygital.'],['Solicitar detalles','¿Podrías indicarnos qué problema presenta tu equipo?'],['Seguimiento','Estamos dando seguimiento a tu solicitud de soporte.']]){
    const option=el('option',label);option.value=value;quick.append(option);
@@ -100,10 +100,8 @@ JS = r"""
   }
   search.oninput=updateList;filter.onchange=updateList;
   const form=el('section');form.hidden=true;form.style.cssText='border:1px solid var(--ps-line,#2b587f);padding:14px;border-radius:12px;margin-bottom:12px';
-  const formTitle=el('h3','Nueva conversación'), formHelp=el('p','Selecciona un contacto del directorio que haya aceptado participar en la prueba. No se enviará nada hasta pulsar Enviar mensaje.');
+  const formTitle=el('h3','Nueva conversación'), formHelp=el('p','Selecciona un contacto del directorio para iniciar una conversación de trabajo. No se enviará nada hasta pulsar Enviar mensaje. Contacta únicamente a personas que hayan autorizado recibir mensajes.');
   const destination=el('select');destination.setAttribute('aria-label','Contacto del directorio');destination.style.cssText='width:100%;padding:8px';
-  const consent=el('input');consent.type='checkbox';consent.style.cssText='width:auto;margin-right:8px';
-  const consentLabel=el('label');consentLabel.append(consent,document.createTextNode('Confirmo que este contacto aceptó participar en la prueba.'));
   const initial=el('textarea');initial.placeholder='Mensaje inicial';initial.maxLength=4000;initial.style.cssText='width:100%;box-sizing:border-box;min-height:72px';
   const compose=el('button','Preparar mensaje'), cancel=el('button','Cancelar'), formStatus=el('p');
   let directoryRows=[];
@@ -115,18 +113,18 @@ JS = r"""
   }
   async function loadDirectory(){const d=await api('pilot/directory');directoryRows=d.contacts||[];populateDirectory()}
   compose.onclick=async()=>{
-   if(!sendView||!connected||!consent.checked||!destination.value||sending)return;
+   if(!sendView||!connected||!destination.value||sending)return;
    compose.disabled=true;formStatus.textContent='Habilitando contacto...';
    try{
-    const d=await api('pilot/enroll','POST',{contact_id:Number(destination.value),consent_confirmed:true});
+    const d=await api('pilot/enroll','POST',{contact_id:Number(destination.value)});
     if(panel!==container)return;
     contacts=contacts.filter(c=>c.phone!==d.contact.phone);contacts.push({...d.contact,can_send:true});
     activeRecipient=d.contact.phone;input.value=initial.value;resetHistory();form.hidden=true;renderChat();updateList();input.focus();await refresh();
    }catch(e){formStatus.textContent=e.message}finally{compose.disabled=!sendView||!connected}
   };
-  cancel.onclick=()=>{form.hidden=true;consent.checked=false};
-  newChat.onclick=async()=>{if(!sendView)return;editor.hidden=true;form.hidden=false;consent.checked=false;initial.value='';formStatus.textContent='Cargando directorio...';try{await loadDirectory();formStatus.textContent=directoryRows.length?'':'No hay contactos en el directorio. Importa Excel.'}catch(e){formStatus.textContent=e.message}};
-  form.append(formTitle,formHelp,el('label','Contacto del directorio'),destination,consentLabel,el('label','Mensaje inicial'),initial,compose,cancel,formStatus);
+  cancel.onclick=()=>{form.hidden=true;};
+  newChat.onclick=async()=>{if(!sendView)return;editor.hidden=true;form.hidden=false;initial.value='';formStatus.textContent='Cargando directorio...';try{await loadDirectory();formStatus.textContent=directoryRows.length?'':'No hay contactos en el directorio. Importa Excel.'}catch(e){formStatus.textContent=e.message}};
+  form.append(formTitle,formHelp,el('label','Contacto del directorio'),destination,el('label','Mensaje inicial'),initial,compose,cancel,formStatus);
   const directoryPanel=el('details'), directoryTitle=el('summary','Directorio Excel');directoryTitle.style.cssText='cursor:pointer;font-weight:600';
   const file=el('input');file.type='file';file.accept='.xlsx';file.style.cssText='width:100%';
   const upload=el('button','Importar directorio (.xlsx)'), uploadStatus=el('p');
@@ -225,7 +223,7 @@ JS = r"""
     await loadDirectory();if(manage.open)await loadManaged();
     if(startConversation){
      if(!connected||!d.contact.active){editorStatus.textContent='Guardado. Conecta WhatsApp y selecciona un contacto activo para iniciar.';return}
-     editor.hidden=true;form.hidden=false;destination.value=String(d.contact.id);consent.checked=false;initial.value='';formStatus.textContent='Confirma el consentimiento antes de preparar el mensaje.';consent.focus();
+     editor.hidden=true;form.hidden=false;destination.value=String(d.contact.id);initial.value='';formStatus.textContent='Prepara el mensaje para iniciar la conversación.';initial.focus();
     }
     await refresh();
    }catch(e){editorStatus.textContent=e.message}finally{contactBusy=false;saveContact.disabled=false;saveAndChat.disabled=false;renderManaged()}
@@ -393,7 +391,7 @@ JS = r"""
     pauseBot.disabled=botBusy||!selected;
     finishBot.disabled=botBusy||!selected||botMode==='closed';
     contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
-    chatTitle.textContent=selected?selected.name:'Conversación de prueba';
+    chatTitle.textContent=selected?selected.name:'Conversación';
     send.disabled=!canSend()||sending;input.disabled=!canSend();quick.disabled=!canSend();
     mode.textContent=!sendView?'Modo solo lectura':canSend()?'Modo manual · Historial guardado':'Historial disponible · Habilita el contacto y conecta WhatsApp para enviar';
     deleteConversation.disabled=deletingHistory||sending||!activeRecipient;deleteAllHistory.disabled=deletingHistory||sending||!viewAccount;
@@ -407,7 +405,7 @@ JS = r"""
       const meta=el('small',(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString());meta.style.cssText='display:block;color:#b7d4e4;margin-top:5px';
       const remove=el('button','Eliminar mensaje');remove.hidden=!adminView;remove.className='danger';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text),meta,remove);return bubble;
      });
-     transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes de prueba.')]));
+     transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes.')]));
      lastTranscript=fingerprint;transcript.scrollTop=transcript.scrollHeight;
     }
   }
@@ -416,7 +414,7 @@ JS = r"""
    if(refreshing||panel!==container)return;
    refreshing=true;
    try{const d=await api('pilot/status');if(panel!==container)return;if(d.access_mode!==accessMode){close();return}
-    status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',approval_pending:'Esperando autorización del administrador',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Prueba: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+d.diagnostic:'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
+    status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',approval_pending:'Esperando autorización del administrador',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Alertas: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+d.diagnostic:'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
     const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';resetHistory()}
     const nextApproval=d.approval_id||'';if(approvalId!==nextApproval){approvalId=nextApproval;confirmNumber.value='';approvalFeedback.textContent=''}
     candidate=d.pending_account||'';approval.hidden=!approvalId||!candidate;detected.textContent='Cuenta detectada: +'+candidate;confirmLink.disabled=approving||!approvalId;if(!approval.hidden)settings.open=true;

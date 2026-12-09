@@ -388,7 +388,7 @@ JS = r"""
     const origin=selected?.origin==='outbound'?'Iniciada por Phygital':selected?.origin==='inbound'?'Iniciada por cliente':'Sin origen registrado';
     botState.textContent=!selected?'Selecciona una conversación':origin+' · '+(!botEnabled?'Chatbot general desactivado':botMode==='timed'?'Chatbot en pausa hasta '+new Date(selected.pause_until*1000).toLocaleString():botMode==='closed'?'Conversación finalizada':botMode==='human'?'En espera de asesor · Chatbot bloqueado':botMode==='auto'?'Chatbot habilitado (sujeto a empresa y atención humana)':'Chatbot según el próximo mensaje');
     activateBot.disabled=botBusy||!selected||!botEnabled||botMode==='auto';
-    pauseBot.disabled=botBusy||!selected;
+    pauseBot.disabled=botBusy||!selected||botMode==='human';
     finishBot.disabled=botBusy||!selected||botMode==='closed';
     contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
     chatTitle.textContent=selected?selected.name:'Conversación';

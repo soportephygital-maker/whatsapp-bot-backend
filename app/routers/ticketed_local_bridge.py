@@ -639,6 +639,10 @@ def ticketed_local_inbound(
     operator: User = Depends(require_operator),
     db: Session = Depends(get_db),
 ):
+    from ..services import advisor_intake
+    advisor_result = advisor_intake.handle(db, data, operator)
+    if advisor_result is not None:
+        return advisor_result
     _prepare_pending_company_context(data, db)
     effective_data = _sticky_company_input(data, db)
 

@@ -212,16 +212,39 @@ def _html() -> str:
 def _js() -> str:
     js = dashboard_image_gallery_patch._js()
     patch = r'''
-function injectMobileSupportAccount97(){
+async function injectMobileSupportAccount97(){
   const root=document.getElementById('content');
-  if(!root||root.querySelector('#mobileSupportAccount97, #phygitalWhatsAppWorkspace'))return;
+  const create=root?.querySelector('#createUserBtn');
+  if(!root||!create||root.querySelector('#mobileSupportAccount97, #phygitalWhatsAppWorkspace'))return;
+  // Only render inside the user creation form, after a successful existence check.
+  const token=localStorage.getItem('phygital_token');
+  if(!token)return;
+  let rows;
+  try{rows=await api('/api/auth/usuarios')}catch(_){return}
+  if(!Array.isArray(rows)||rows.some(u=>String(u.username||'').trim().toLowerCase()==='soporte'))return;
+  if(token!==localStorage.getItem('phygital_token')||!create.isConnected||root.querySelector('#createUserBtn')!==create||root.querySelector('#mobileSupportAccount97'))return;
   const box=document.createElement('div');box.id='mobileSupportAccount97';box.className='card';box.style.marginBottom='14px';
-  box.innerHTML=`<h3>Cuenta Soporte app móvil</h3><div class="muted">La cuenta Soporte se crea automáticamente como operador. Aquí puedes establecer o cambiar su contraseña.</div><div style="display:grid;grid-template-columns:minmax(160px,1fr) minmax(180px,1fr) auto;gap:8px;align-items:end;margin-top:10px"><label>Usuario<input value="Soporte" disabled></label><label>Contraseña<input id="mobileSupportPass97" type="password" placeholder="Nueva contraseña de Soporte"></label><button type="button" id="mobileSupportActivate97">Guardar contraseña</button></div><div id="mobileSupportStatus97" class="muted" style="margin-top:8px"></div>`;
-  root.prepend(box);const button=box.querySelector('#mobileSupportActivate97');button.onclick=async()=>{const pass=box.querySelector('#mobileSupportPass97').value,status=box.querySelector('#mobileSupportStatus97');if(!pass){status.textContent='Escribe la contraseña que usará la app.';return}button.disabled=true;status.textContent='Guardando cuenta Soporte...';try{const response=await fetch('/api/auth/soporte/activar',{method:'POST',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({username:'Soporte',password:pass})});const data=await response.json().catch(()=>({}));if(!response.ok)throw Error(data.detail||`HTTP ${response.status}`);box.querySelector('#mobileSupportPass97').value='';status.textContent='✅ Cuenta Soporte activa. Ya puedes iniciar sesión en la app.';if(typeof users==='function')setTimeout(()=>users(),300)}catch(e){status.textContent='❌ '+e.message}finally{button.disabled=false}};
+  box.innerHTML=`<h3>Cuenta Soporte app móvil</h3><div class="muted">Crea la cuenta Soporte con rol de operador para la aplicación móvil.</div><div style="display:grid;grid-template-columns:minmax(160px,1fr) minmax(180px,1fr) auto;gap:8px;align-items:end;margin-top:10px"><label>Usuario<input value="Soporte" disabled></label><label>Contraseña<input id="mobileSupportPass97" type="password" placeholder="Contraseña de Soporte"></label><button type="button" id="mobileSupportActivate97">Crear cuenta Soporte</button></div><div id="mobileSupportStatus97" class="muted" style="margin-top:8px"></div>`;
+  create.after(box);
+  const button=box.querySelector('#mobileSupportActivate97');
+  button.onclick=async()=>{
+    const pass=box.querySelector('#mobileSupportPass97').value,status=box.querySelector('#mobileSupportStatus97');
+    if(!pass){status.textContent='Escribe la contraseña que usará la app.';return}
+    button.disabled=true;
+    try{
+      const current=await api('/api/auth/usuarios');
+      if(!Array.isArray(current))throw Error('No se pudo comprobar si existe la cuenta');
+      if(token!==localStorage.getItem('phygital_token')||!box.isConnected)return;
+      if(current.some(u=>String(u.username||'').trim().toLowerCase()==='soporte')){box.remove();await users();return}
+      // Use the existing create-only user endpoint; never reset an existing password.
+      await api('/api/auth/crear-usuario',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'Soporte',password:pass,role:'operador'})});
+      box.remove();
+      if(create.isConnected&&token===localStorage.getItem('phygital_token'))await users();
+    }catch(e){status.textContent='❌ '+e.message}finally{button.disabled=false}
+  };
 }
-const _users97=typeof users==='function'?users:null;if(_users97){users=async function(){const out=await _users97();setTimeout(injectMobileSupportAccount97,30);return out}}
-const mobileSupportObserver97=new MutationObserver(()=>{clearTimeout(window.__support97Timer);window.__support97Timer=setTimeout(injectMobileSupportAccount97,40)});
-document.addEventListener('DOMContentLoaded',()=>{const content=document.getElementById('content');if(content)mobileSupportObserver97.observe(content,{childList:true,subtree:true});setTimeout(injectMobileSupportAccount97,150)});
+const _users97=typeof users==='function'?users:null;
+if(_users97){users=async function(){const out=await _users97();await injectMobileSupportAccount97();return out}}
 
 async function showChatPhotos99(conversationId){
   const content=document.getElementById('content');if(!content)return;

@@ -849,9 +849,9 @@ def inbound(data: Inbound, _=Depends(_worker)):
                     conversation=db.get(Conversation,thread.conversation_id)
                     if conversation and conversation.status=="closed":
                         thread.mode="closed"
-                    elif result.get("advisor_waiting"):
-                        thread.mode="human"
-                        thread.pause_until=0
+                if result.get("advisor_waiting"):
+                    thread.mode="human"
+                    thread.pause_until=0
                 reply=str(result.get("reply_text") or "").strip()
                 if not result.get("should_reply") or not reply:
                     db.commit()
@@ -1120,6 +1120,8 @@ def set_bot_mode(data:WebBotMode,user:User=Depends(get_current_user)):
                 if not existing:
                     raise HTTPException(404,"Conversación inexistente")
                 thread=web_bot.new_thread(db,account,number,origin="outbound",now=time.time())
+            if thread.mode=="human" and data.mode=="timed":
+                raise HTTPException(409,"La atención humana permanece bloqueada hasta activar el chatbot o finalizar la conversación")
             if data.mode=="closed":
                 web_bot.finish(db,thread)
             else:

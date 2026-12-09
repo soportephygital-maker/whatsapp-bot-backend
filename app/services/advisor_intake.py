@@ -208,9 +208,9 @@ def handle(db,data,operator):
         if channel is None:
             channel=ConversationChannel(conversation_id=conversation.id,phone_number_id=f'android:{data.device_id}'[:80])
             db.add(channel)
-        # Mid-chat, ask for the symptom immediately if brand context exists.
-        # If no brand is identified, gather missing fields first.
-        if had_history and ctx.get('empresa'):
+        # Mid-chat always ask for the symptom, even without a known brand.
+        # An unresolved brand is routed to SM, never a guessed company.
+        if had_history:
             conversation.state=REASON
             _save_inbound(db,data,conversation,provider_id,ctx)
             return _reply(db,data,conversation,'👤 Claro. Describe brevemente la situación en un solo mensaje y te comunicaré con un asesor.','advisor_reason')
@@ -243,5 +243,8 @@ def handle(db,data,operator):
         _save_inbound(db,data,conversation,provider_id,ctx)
         return _reply(db,data,conversation,'Describe brevemente la situación para que el asesor pueda ayudarte.','advisor_reason')
     ctx['reason']=data.text.strip()[:2000]
+    if not ctx.get('empresa'):
+        identified=_selected_company(db,data.text,stores)
+        ctx['empresa']=identified.name if identified else 'Sin marca'
     inbound=_save_inbound(db,data,conversation,provider_id,ctx)
     return _finalize(db,data,conversation,channel,ctx,inbound,stores,operator)

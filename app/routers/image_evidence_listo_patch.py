@@ -89,6 +89,9 @@ def image_evidence_finish_inbound(
     db: Session = Depends(get_db),
 ):
     _, conversation, _, _, _ = image_evidence_patch._active_context(db, data)
+    from ..services import advisor_intake
+    if advisor_intake.requested(data.text) or (conversation and conversation.state in (advisor_intake.DETAILS, advisor_intake.REASON, advisor_intake.WAITING)):
+        return global_entry_sequence_patch.global_entry_sequence_inbound(data=data,operator=operator,db=db)
 
     # Manual mode has priority over every automatic flow, including image
     # evidence. Delegate to the normal intake so the inbound message is recorded

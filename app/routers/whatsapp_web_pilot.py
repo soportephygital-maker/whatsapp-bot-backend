@@ -849,13 +849,16 @@ def inbound(data: Inbound, _=Depends(_worker)):
                     conversation=db.get(Conversation,thread.conversation_id)
                     if conversation and conversation.status=="closed":
                         thread.mode="closed"
+                    elif result.get("advisor_waiting"):
+                        thread.mode="human"
+                        thread.pause_until=0
                 reply=str(result.get("reply_text") or "").strip()
                 if not result.get("should_reply") or not reply:
                     db.commit()
                     return {"accepted":True,"bot_mode":mode}
                 job_id=secrets.token_hex(16)
                 row={"id":job_id,"direction":"outbound","recipient":number,"text":reply,"status":"queued","at":now,
-                     "automatic":True,"core_message_id":result.get("outbound_message_id")}
+                     "automatic":True,"advisor_ack":result.get("action")=="advisor_handoff","core_message_id":result.get("outbound_message_id")}
                 db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=number,text=reply,status="queued",at=now))
                 db.commit()
                 _jobs[job_id]=row
@@ -1052,7 +1055,8 @@ def _bot_job_allowed(row):
     with SessionLocal() as db:
         thread=web_bot.thread(db,account,row["recipient"])
         return bool(web_bot.selected_stores(db,account) and thread and
-                    web_bot.effective_mode(thread,time.time()) in ("auto","closed"))
+                    (web_bot.effective_mode(thread,time.time()) in ("auto","closed") or
+                     (thread.mode=="human" and row.get("advisor_ack") is True)))
 
 class WebBotConfig(BaseModel):
     account: str = Field(min_length=10,max_length=32)
@@ -1119,6 +1123,13 @@ def set_bot_mode(data:WebBotMode,user:User=Depends(get_current_user)):
             if data.mode=="closed":
                 web_bot.finish(db,thread)
             else:
+                if data.mode=="auto" and thread.mode=="human" and thread.conversation_id:
+                    conversation=db.get(Conversation,thread.conversation_id)
+                    if conversation:
+                        # Resume only by an explicit authorized user action.
+                        conversation.status="closed"
+                        conversation.state="fin"
+                    thread.conversation_id=None
                 thread.mode=data.mode
                 thread.pause_until=time.time()+web_bot.PAUSE_SECONDS if data.mode=="timed" else 0
                 thread.updated_at=time.time()

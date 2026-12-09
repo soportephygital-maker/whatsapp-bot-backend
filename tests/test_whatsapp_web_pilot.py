@@ -317,6 +317,7 @@ def test_workspace_read_send_revoke_and_scope(monkeypatch):
         with pytest.raises(HTTPException):
             p.workspace_enroll(p.OpenDirectoryContact(contact_id=1),user)
         p.workspace_grant(user.id,p.WorkspaceGrant(mode="send"),None)
+        monkeypatch.setattr(p,"_directory",actual_directory)
         contact=p.create_directory_contact(p.DirectoryContact(phone="5550000099",name="Contacto de prueba unitaria",store="Tienda",position="Operador"),None)["contact"]
         assert p.workspace_enroll(p.OpenDirectoryContact(contact_id=contact["id"]),user)["contact"]["phone"]==contact["phone"]
         assert p.poll(None)["job"] is None

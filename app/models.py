@@ -150,6 +150,14 @@ class SupportTicket(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     closed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     close_result: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    public_reference: Mapped['SupportTicketReference | None'] = relationship(uselist=False, cascade='all, delete-orphan', passive_deletes=True)
+
+
+class SupportTicketReference(Base):
+    __tablename__ = 'support_ticket_references'
+    ticket_id: Mapped[int] = mapped_column(ForeignKey('support_tickets.id', ondelete='CASCADE'), primary_key=True)
+    code: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+
 
 
 class CaseAttachment(Base):

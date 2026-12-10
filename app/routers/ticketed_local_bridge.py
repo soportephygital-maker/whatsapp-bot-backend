@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import require_operator
 from ..database import get_db
-from ..models import AuditLog, Company, Conversation, ConversationChannel, Message, Store, SupportTicket, User
+from ..models import AuditLog, Company, Conversation, ConversationChannel, Message, Store, SupportTicket, SupportTicketReference, User
 from ..services import ai_learning
 from ..services.company_routing import detect_company, normalize
 from ..services.ticketing import add_ticket_followup, close_ticket, ensure_ticket, notify_ticket, ticket_code, ticket_tracking
@@ -480,6 +480,12 @@ def _ticket_id_from_text(text: str) -> int | None:
 
 
 def _ticket_from_text(db: Session, text: str, company_id: int) -> SupportTicket | None:
+    for token in re.findall(r'\b[A-Z0-9]+-\d{8}-(?:\d{4}|SN\d+)(?:-\d{2,4})?\b',str(text or '').upper()):
+        ref=db.query(SupportTicketReference).filter_by(code=token).first()
+        if ref:
+            ticket=db.get(SupportTicket,ref.ticket_id)
+            if ticket and ticket.company_id==company_id:
+                return ticket
     ticket_id = _ticket_id_from_text(text)
     if ticket_id is None:
         return None
@@ -633,6 +639,10 @@ def ticketed_local_inbound(
     operator: User = Depends(require_operator),
     db: Session = Depends(get_db),
 ):
+    from ..services import advisor_intake
+    advisor_result = advisor_intake.handle(db, data, operator)
+    if advisor_result is not None:
+        return advisor_result
     _prepare_pending_company_context(data, db)
     effective_data = _sticky_company_input(data, db)
 

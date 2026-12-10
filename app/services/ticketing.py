@@ -3,12 +3,14 @@ import smtplib
 from html import escape
 from email.message import EmailMessage
 from email.utils import formataddr
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+from sqlalchemy.exc import IntegrityError
 
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..models import AuditLog, Company, Conversation, Store, SupportEmailRecipient, SupportTicket
+from ..models import AuditLog, Company, Conversation, Store, SupportEmailRecipient, SupportTicket, SupportTicketReference, Message
 from .notifications import emit_notification
 
 
@@ -36,8 +38,66 @@ def _store_ticket_code(store: Store | None) -> str:
 
 
 def ticket_code(ticket: SupportTicket, company: Company | None = None, store: Store | None = None) -> str:
+    reference = getattr(ticket, 'public_reference', None)
+    if reference:
+        return reference.code
     opened = ticket.opened_at or datetime.utcnow()
     return f'EDM-{_company_ticket_code(company)}-{opened:%Y%m%d}-{_store_ticket_code(store)}-{ticket.id:06d}'
+
+
+def _short_brand(company):
+    text = f'{company.company_key} {company.name}'.lower() if company else ''
+    if 'coppel' in text:
+        return 'COPPEL'
+    if 'iqos' in text or 'seven-cck' in text:
+        return 'IQOS'
+    if not company or company.company_key == 'SM':
+        return 'SM'
+    return re.sub(r'[^A-Z0-9]', '', company.name.upper())[:24] or 'SM'
+
+
+def _contact_suffix(db, conversation):
+    # Never use a store number, name, or hashed Android identity as a phone.
+    rows = db.query(Message).filter_by(conversation_id=conversation.id,direction='inbound').order_by(Message.id.desc()).limit(20).all()
+    for row in rows:
+        payload = row.raw_payload or {}
+        value = str(payload.get('sender_display') or '')
+        if not value and re.fullmatch(r'\+?\d{10,15}', str(row.sender or '')):
+            value = row.sender
+        if re.fullmatch(r'\+?[0-9 ()-]+', value):
+            digits = re.sub(r'\D','',value)
+            if 10 <= len(digits) <= 15:
+                return digits[-4:]
+    if re.fullmatch(r'\+?\d{10,15}', str(conversation.wa_user_id or '')):
+        return conversation.wa_user_id[-4:]
+    return None
+
+
+def assign_short_reference(db, ticket, company, conversation):
+    if ticket.public_reference:
+        return ticket.public_reference.code
+    opened = ticket.opened_at or datetime.utcnow()
+    if opened.tzinfo is None:
+        opened = opened.replace(tzinfo=timezone.utc)
+    date = opened.astimezone(ZoneInfo('America/Mexico_City')).strftime('%Y%m%d')
+    suffix = _contact_suffix(db, conversation) or f'SN{ticket.id}'
+    base = f'{_short_brand(company)}-{date}-{suffix}'
+    for index in range(1, 10000):
+        code = base if index == 1 else f'{base}-{index:02d}'
+        try:
+            with db.begin_nested():
+                row = SupportTicketReference(ticket_id=ticket.id,code=code)
+                db.add(row)
+                db.flush()
+            ticket.public_reference = row
+            return code
+        except IntegrityError:
+            existing=db.get(SupportTicketReference,ticket.id)
+            if existing:
+                ticket.public_reference=existing
+                return existing.code
+    raise RuntimeError('No se pudo reservar folio de ticket')
+
 
 
 def _ticket_code(ticket: SupportTicket, company: Company | None = None, store: Store | None = None) -> str:
@@ -288,6 +348,7 @@ def ensure_ticket(db: Session, *, company: Company, store: Store | None, convers
     )
     db.add(ticket)
     db.flush()
+    assign_short_reference(db,ticket,company,conversation)
     db.add(AuditLog(action='ticket_opened', entity='support_ticket', entity_id=str(ticket.id), details={
         'company': company.company_key,
         'store': store.name if store else None,

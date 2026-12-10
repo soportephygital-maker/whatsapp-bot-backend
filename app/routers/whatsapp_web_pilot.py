@@ -1265,7 +1265,7 @@ def _restricted_overview(user):
         if requests is not None:
             for row in requests.order_by(HelpRequest.created_at.asc()).limit(50).all():
                 company=db.get(Company,row.company_id) if row.company_id else None
-                ticket=db.query(SupportTicket).filter_by(conversation_id=row.conversation_id).first() if row.conversation_id else None
+                ticket=scope(db.query(SupportTicket).filter_by(conversation_id=row.conversation_id),SupportTicket.company_id).first() if row.conversation_id and ticket_visible else None
                 store=db.get(Store,ticket.store_id) if ticket and ticket.store_id else None
                 from ..services.ticketing import ticket_code
                 rows.append({"help_id":row.id,"conversation_id":row.conversation_id,

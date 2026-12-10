@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.09.04-109'
+UI_VERSION = '2026.12.10-192'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -335,6 +335,7 @@ def _html() -> str:
 @media(max-width:1000px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:minmax(140px,27%) minmax(0,1fr)}#case191Workspace .case191-right{position:absolute;right:0;top:0;bottom:0;width:min(300px,78%);box-shadow:0 8px 25px #0008;z-index:4}}
 @media(max-width:540px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:110px minmax(0,1fr)}#case191Workspace .case191-avatar{display:none}#case191Workspace .case191-contact{grid-template-columns:1fr}#case191Workspace .case191-chat-head,#case191Workspace .case191-left-head{padding:7px}#case191Workspace #chatBox{padding:8px!important}#case191Workspace .case191-composer{padding:6px}#case191Workspace #sendReply{padding:7px!important}}
 </style></head>''', 1)
+    html = html.replace('</head>', '<style id="history192Style">.history192-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:18px}.history192-card{display:flex!important;flex-direction:column;align-items:flex-start;text-align:left;padding:20px!important;gap:9px;border-radius:16px!important;min-height:210px;background:linear-gradient(145deg,#102e49,#0a2036)!important}.history192-card strong{font-size:19px}.history192-avatar{display:grid;place-items:center;width:48px;height:48px;border-radius:13px;background:#194b76;color:#d7eeff;font-weight:750}.history192-count{font-size:32px;font-weight:750;color:#86cdff}.history192-card small{color:#a8c4db}.history192-open{color:#87cfff;font-weight:650;margin-top:auto}.case192-media img{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px;cursor:pointer}.case192-media button{font-size:12px;padding:5px 8px!important;margin-top:5px!important}.case192-media{margin:8px 0;color:#b8d1e4}</style></head>')
     return html
 
 
@@ -709,6 +710,75 @@ liveChat=async function(){
   box.scrollTop=nearBottom?box.scrollHeight:top;
  }catch(_){}finally{case191RefreshBusy=false}
 };
+
+
+/* UI192: company history, using existing scoped APIs and preserving original row actions. */
+let history192Company=null,history192Generation=0;
+const history192Original=conv;
+conv=async function(companyId=null){
+ if(!psHas('view_conversations'))return err('No tienes permiso para consultar conversaciones.');
+ const generation=++history192Generation,token=localStorage.getItem(TK),host=$('content');
+ if(companyId!==null){history192Company=Number(companyId);await history192Original(companyId);
+ if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
+ const back=case191Node('button','','← Todas las empresas');back.type='button';back.style.width='auto';back.onclick=()=>conv();host.prepend(back);return}
+ history192Company=null;LIVE_VIEW='conv';LIVE_CHAT_ID=null;
+ host.replaceChildren(case191Node('h2','','Historial por empresa'),case191Node('p','muted','Cargando empresas autorizadas…'));
+ try{
+ const [companies,rows]=await Promise.all([api('/api/empresas/listar'),api('/api/conversaciones')]);
+ if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
+ const root=case191Node('section','history192');root.id='history192';
+ root.append(case191Node('h2','','Historial de conversaciones'),case191Node('p','muted','Selecciona una empresa para consultar sus conversaciones y expedientes.'));
+ const search=case191Node('input');search.placeholder='Buscar empresa…';search.setAttribute('aria-label','Buscar empresa');root.append(search);
+ const grid=case191Node('div','history192-grid');root.append(grid);
+ const allowed=USER_ACCESS?.company_ids;
+ const visible=(Array.isArray(companies)?companies:[]).filter(c=>c.activa!==false&&(psIsSuperAdmin()||allowed===null||Array.isArray(allowed)&&allowed.map(Number).includes(Number(c.id))));
+ function draw(){grid.replaceChildren();for(const c of visible){if(!String(c.nombre).toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+ const related=rows.filter(r=>Number(r.company_id)===Number(c.id)),closed=related.filter(r=>r.status==='closed').length;
+ const b=case191Node('button','history192-card');b.type='button';const initials=String(c.nombre||'Empresa').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+ b.append(case191Node('span','history192-avatar',initials),case191Node('strong','',c.nombre),case191Node('small','','Conversaciones recientes'),case191Node('span','history192-count',String(related.length)),case191Node('small','',closed+' finalizadas · '+(related.length-closed)+' restantes'),case191Node('span','history192-open','Ver historial →'));b.onclick=()=>conv(Number(c.id));grid.append(b)}
+ if(!grid.children.length)grid.append(case191Node('p','muted','No hay empresas disponibles.'))}
+ search.oninput=draw;draw();host.replaceChildren(root);
+ }catch(e){if(generation===history192Generation&&LIVE_VIEW==='conv'&&token===localStorage.getItem(TK))host.replaceChildren(case191Node('p','muted',e.message))}
+};
+const history192Arrange=case191Arrange;
+case191Arrange=function(root,id,box,record,rows){
+ const scope=record?.company_id;
+ history192Arrange(root,id,box,record,rows.filter(x=>x.company_id===scope));
+ const back=$('backChats');if(back&&history192Company!==null)back.onclick=()=>conv(history192Company);
+};
+const case192Urls=new Map();
+let case192MediaBusy=false,case192MediaScope='';
+function case192ClearMedia(){for(const url of case192Urls.values())URL.revokeObjectURL(url);case192Urls.clear()}
+async function case192Media(){
+ const root=$('case191Workspace'),box=$('chatBox'),token=localStorage.getItem(TK)||'',id=Number(root?.dataset.conversation);
+ if(!root||!case191Current(id,box)){case192ClearMedia();case192MediaScope='';return}
+ const scope=token+':'+id;if(scope!==case192MediaScope){case192ClearMedia();case192MediaScope=scope}
+ if(case192MediaBusy)return;case192MediaBusy=true;
+ try{
+ const current=()=>case191Current(id,box)&&$('case191Workspace')===root&&token===localStorage.getItem(TK);
+ const ticket=await ticketForConversationId(id);if(!current())return;
+ const rows=ticket?await api('/api/tickets/'+ticket.id+'/adjuntos'):[];if(!current())return;
+ const photos=rows.filter(p=>/^image\/(jpeg|png|webp|gif|bmp|avif)$/i.test(p.content_type||'')&&p.message_id!=null);
+ for(const bubble of box.querySelectorAll('[data-message-key]')){
+ let key;try{key=JSON.parse(bubble.dataset.messageKey)}catch(_){continue}
+ const linked=photos.filter(p=>Number(p.message_id)===Number(key[0]));
+ const hint=/imagen recibida|foto recibida|envi[oó] una (?:foto|imagen)/i.test(String(key[2]||''));
+ if(!linked.length&&!hint)continue;
+ let area=bubble.querySelector('.case192-media');if(!area){area=case191Node('div','case192-media');bubble.insertBefore(area,bubble.querySelector('.muted'))}
+ if(!linked.length){area.textContent='Imagen no disponible';continue}
+ if(area.dataset.ids!==linked.map(p=>p.id).join(',')){area.replaceChildren();area.dataset.ids=linked.map(p=>p.id).join(',')}
+ for(const p of linked){if(area.querySelector('[data-photo="'+Number(p.id)+'"]'))continue;
+ const item=case191Node('div','case192-photo');item.dataset.photo=String(Number(p.id));item.textContent='Cargando imagen…';area.append(item);
+ try{const cacheKey=ticket.id+':'+p.id;let url=case192Urls.get(cacheKey);
+ if(!url){const response=await fetch('/api/tickets/'+ticket.id+'/adjuntos/'+p.id,{headers:headers(),cache:'no-store'});if(!response.ok)throw Error('Imagen no disponible');const blob=await response.blob();if(!/^image\/(jpeg|png|webp|gif|bmp|avif)$/i.test(blob.type))throw Error('Formato no disponible');if(!current())return;url=URL.createObjectURL(blob);case192Urls.set(cacheKey,url)}
+ if(!current()||!item.isConnected)return;const img=case191Node('img');img.alt=p.filename||'Fotografía';img.src=url;img.loading='lazy';const b=case191Node('button','','Ver imagen completa');b.type='button';b.onclick=()=>openCasePhoto(url);img.onclick=b.onclick;img.onerror=()=>{item.textContent='Imagen no disponible'};item.replaceChildren(img,b)
+ }catch(_){item.textContent='Imagen no disponible';delete item.dataset.photo}
+ }}
+ }catch(_){}finally{case192MediaBusy=false}
+}
+const case192Live=liveChat;liveChat=async function(){await case192Live();await case192Media()};
+const case192Open=openChat;openChat=async function(id){await case192Open(id);if($('case191Workspace'))await liveChat()};
+document.addEventListener('DOMContentLoaded',()=>{const host=$('content');if(host)new MutationObserver(()=>{if(!$('case191Workspace')){case192ClearMedia();case192MediaScope=''}}).observe(host,{childList:true})});
 
 '''
     marker='\n})();'

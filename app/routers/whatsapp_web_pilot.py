@@ -464,7 +464,7 @@ def _snapshot():
     contacts, previews = _history_context()
     return {"enabled": _configured(), "connected": active and exited is None and _state["connection"] == "ready",
             "connection": "error" if exited is not None else (_state["connection"] if active else "offline"),
-            "diagnostic": ("worker_exited" if exited is not None else _state["diagnostic"]), "exit_code": exited,
+            "diagnostic": ("worker_exited" if exited is not None and _state["diagnostic"] not in {"initialization_timeout","initialization_failed"} else _state["diagnostic"]), "exit_code": exited,
             "qr": _state["qr"] if active and time.time()-_state["qr_at"] < 60 else "",
             "recipient": _state["recipient"], "account": _account(), "pending_account": _state["pending_account"] if active and exited is None and _state["connection"] == "approval_pending" else "",
             "approval_id": _state["approval_id"] if active and exited is None and _state["connection"] == "approval_pending" else "", "messages": previews, "contacts": contacts, "history_persistent": True,
@@ -866,7 +866,7 @@ def worker_status(data: WorkerStatus, _=Depends(_worker)):
                 _interrupt_jobs()
                 _enrolled.clear()
                 _state["bot"] = ""
-        _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
+        _state.update(heartbeat=time.time(), diagnostic=data.diagnostic if data.diagnostic in {"starting","loading","qr_generated","ready","auth_failed","disconnected","initialization_failed","initialization_timeout","unexpected_rejection","qr_encoding_failed"} else "", connection=data.connection, qr=data.qr if data.connection=="qr" else "", qr_at=time.time())
         approved = bool(_state["bot"] and _state["connection"] == "ready")
         return {"recipient": _state["recipient"], "bot": _state["bot"], "recipients": list(_authorized_contacts()), "approved": approved, "accept_inbound": approved and _web_bot_enabled()}
 

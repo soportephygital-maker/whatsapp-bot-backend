@@ -38,12 +38,16 @@ let busy = false;
 let stopping = false;
 let diagnostic = 'starting';
 
+const AUTH_TIMEOUT_MS = 120000;
+const STARTUP_TIMEOUT_MS = 180000;
 const client = new Client({
+ authTimeoutMs: AUTH_TIMEOUT_MS,
  authStrategy: new LocalAuth({
   dataPath: path.join(os.homedir(), '.phygital-wa-pilot')
  }),
  puppeteer: {
   headless: true,
+  timeout: AUTH_TIMEOUT_MS,
   args: process.env.PHYGITAL_CENTRAL_WORKER === '1'
    ? ['--no-sandbox', '--disable-dev-shm-usage']
    : []
@@ -377,11 +381,18 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 186 iniciado');
-client.initialize().catch(err => {
+console.log('[wa] Worker UI 187 iniciado');
+let startupFinished = false;
+let startupFailed = false;
+async function failStartup(err) {
+ if (startupFailed || stopping) return;
+ startupFailed = true;
+ clearTimeout(startupWatchdog);
 
  connection = 'error';
- diagnostic = 'initialization_failed';
+ diagnostic = err?.name === 'TimeoutError' || String(err).includes('auth timeout') ? 'initialization_timeout' : 'initialization_failed';
+ serverReady = false;
+ qr = '';
 
  console.error(
   '[wa] Error de inicializacion:',
@@ -393,9 +404,27 @@ client.initialize().catch(err => {
   String(err?.message || '').slice(0, 500)
  );
 
- tick();
-
-});
+ // Report the failure, close Chromium without logging out, and allow
+ // the administrator to try again. Do not repeatedly pair automatically.
+ try { await api('status', {connection, qr, account, diagnostic}); } catch (_) {}
+ stopping = true;
+ clearInterval(timer);
+ const hardExit = setTimeout(() => process.exit(1), 5000);
+ try { await client.destroy(); } catch (_) {}
+ clearTimeout(hardExit);
+ process.exit(1);
+}
+const startupWatchdog = setTimeout(() => {
+ if (!startupFinished && !['qr','ready'].includes(connection)) {
+  const err = Error('WhatsApp no termino de iniciar dentro del limite');
+  err.name = 'TimeoutError';
+  void failStartup(err);
+ }
+}, STARTUP_TIMEOUT_MS);
+client.initialize().then(() => {
+ startupFinished = true;
+ clearTimeout(startupWatchdog);
+}).catch(failStartup);
 
 process.on('unhandledRejection', () => {
 

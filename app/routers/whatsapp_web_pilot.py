@@ -16,7 +16,7 @@ from ..auth import get_current_user
 from ..services.user_access import allowed_company_ids
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
-from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message, SupportTicket, Store, ConversationChannel
+from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message, SupportTicket, Store, ConversationChannel, HelpRequest
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
@@ -1030,11 +1030,15 @@ def _case_view(db,account,recipient,user_id):
             "ticket_code":ticket_code(ticket,company,store) if ticket else "",
             "ticket_id":ticket.id if ticket else None}
 
-def _check_case_owner(db,account,recipient,user):
+def _check_case_owner(db,account,recipient,user,require_claim=False):
     _,record=_case_record(db,account,recipient)
     owner=_case_owner(db,record)
     if owner and owner.id!=user.id:
         raise HTTPException(409,"La conversación está asignada a "+owner.username+". Solicita su transferencia.")
+    if require_claim and not owner:
+        thread=web_bot.thread(db,account,recipient)
+        if thread and thread.mode=="human":
+            raise HTTPException(409,"Toma la conversación antes de responder.")
 
 class CaseUpdate(BaseModel):
     account: str
@@ -1104,6 +1108,9 @@ def update_workspace_case(data:CaseUpdate,user:User=Depends(get_current_user)):
                 record["priority"]=data.priority
             else:
                 raise HTTPException(422,"Acción inválida")
+            if data.action in ("claim","assign") and thread.conversation_id:
+                for request in db.query(HelpRequest).filter_by(conversation_id=thread.conversation_id,status="new").all():
+                    request.status="reviewing"
             if row is None:
                 row=GlobalSetting(key=_case_key(account,number))
                 db.add(row)
@@ -1168,7 +1175,7 @@ def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
     with _lock:
         mode=_workspace_require(user,sending=True)
         with SessionLocal() as db:
-            _check_case_owner(db,_account(),_phone(data.recipient) if data.recipient else _state["recipient"],user)
+            _check_case_owner(db,_account(),_phone(data.recipient) if data.recipient else _state["recipient"],user,require_claim=True)
         response=send(data,None)
         _jobs[response["id"]]["actor_id"]=user.id
         return response
@@ -1179,7 +1186,7 @@ def _case_job_allowed(row):
         user=db.get(User,row["actor_id"])
         if _workspace_mode(db,user) not in ("admin","send"):return False
         try:
-            _check_case_owner(db,_state["bot"],row["recipient"],user)
+            _check_case_owner(db,_state["bot"],row["recipient"],user,require_claim=True)
         except HTTPException:
             return False
         return True

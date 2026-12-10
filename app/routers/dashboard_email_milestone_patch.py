@@ -745,7 +745,7 @@ conv=async function(companyId=null){
  const open=case191Node('button','','Abrir chat →');open.type='button';open.onclick=()=>openChat(Number(row.id));
  node.append(identity,open);
  const original=previous.get(Number(row.id));if(original){const controls=original.querySelector('.toolbar');if(controls){controls.querySelector('.open-human-chat')?.remove();node.append(controls)}}
- node.dataset.search=[company.nombre,row.wa_user_id,row.customer_name,row.contact_name,row.status,t.store_name,t.code,row.id].join(' ').toLowerCase();
+ node.dataset.conv=String(row.id);node.dataset.search=[company.nombre,row.wa_user_id,row.customer_name,row.contact_name,row.status,t.store_name,t.code,row.id].join(' ').toLowerCase();
  list.append(node);
  }
  if(!scoped.length)list.append(case191Node('p','muted','No hay conversaciones registradas para esta empresa.'));

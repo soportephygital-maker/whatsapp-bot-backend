@@ -362,6 +362,18 @@ def _html() -> str:
 .history192-link{background:#153957;border-radius:8px;padding:10px 12px;color:#d9ebfc;font-size:13px}
 .history192-company-head{display:flex;align-items:center;gap:12px}.history192-company-head button{width:auto!important}.history192-cases{display:grid;gap:12px}.history192-cases .row[data-conv]{border:1px solid #295171!important;border-radius:12px!important;padding:15px!important;margin:0!important;background:#0d2439!important}.history192-cases [hidden]{display:none!important}
 .history192-cases.history192-case-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:17px;align-items:stretch}
+.requests196-workspace{display:grid;gap:17px;margin-top:14px}
+.requests196-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:17px;align-items:stretch}
+.requests196-grid>[data-conv]{display:flex!important;flex-direction:column;gap:10px;min-width:0;overflow-wrap:anywhere;text-align:left;padding:20px!important;margin:0!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;border:1px solid #295171!important;border-radius:15px!important}
+.requests196-grid>[data-conv] .open-request-chat{width:100%!important;margin-top:auto!important;background:#153957!important;text-align:left!important;border-radius:8px!important;padding:11px 12px!important}
+.requests196-grid>[data-conv] button:not(.open-request-chat){align-self:flex-start;width:auto!important;max-width:100%}
+.requests196-grid>[hidden]{display:none!important}
+.requests196-title{display:flex;gap:12px;align-items:center;min-width:0}
+.requests196-title>div{min-width:0;display:grid;gap:4px}
+.requests196-title strong{font-size:16px;color:#edf6ff}
+.requests196-title small{font-size:12px;color:#9eb8d0}
+#content:has(#requests196Workspace) #dashOverview{display:none!important}
+
 .history192-case-grid .history192-case-card{display:flex!important;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere;text-align:left;padding:20px!important;border:1px solid #295171!important;border-radius:15px!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;margin:0!important}
 .history192-case-card .history192-case-title{display:flex;gap:12px;align-items:center;min-width:0}
 .history192-case-card .history192-case-title>div{min-width:0;display:grid;gap:5px}
@@ -592,7 +604,7 @@ renderGeneralDashboard=async function(){
  try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
  const content=document.getElementById('content');if(!content)return;
  err('');
- content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-195</span></div></section>';
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-196</span></div></section>';
  const root=home185Root();
  root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
  root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
@@ -910,6 +922,48 @@ if(tickets193Original){
   back.onclick=()=>{tickets193Selection=null;search.value='';draw()};search.oninput=draw;
   if(typeof psPermissionSweep==='function')psPermissionSweep();
   draw();return result;
+ };
+}
+
+
+/* UI196: regroup only the rendered Solicitudes rows, without changing the bot or permissions. */
+let requests196Generation=0,requests196Search='',requests196Token=null,requests196Company=null;
+const requests196Original=typeof help==='function'?help:null;
+if(requests196Original){
+ help=async function(...args){
+  const generation=++requests196Generation,token=localStorage.getItem(TK);
+  const previous=$('requests196Search'),hadFocus=previous&&document.activeElement===previous;
+  const cursor=hadFocus?previous.selectionStart:null;
+  const result=await requests196Original(...args);
+  const host=$('content');
+  if(!host||generation!==requests196Generation||token!==localStorage.getItem(TK)||LIVE_VIEW!=='help'||$('phygitalHome185'))return result;
+  const company=String(typeof COMPANY_CONTEXT!=='undefined'?COMPANY_CONTEXT.key||'':'');
+  if(token!==requests196Token||company!==requests196Company){requests196Search='';requests196Token=token;requests196Company=company}
+  const rows=[...host.querySelectorAll('.row[data-conv]')].filter(row=>row.querySelector('.open-request-chat'));
+  if(!rows.length||$('requests196Workspace'))return result;
+  const root=case191Node('section','requests196-workspace');root.id='requests196Workspace';
+  const search=case191Node('input');search.id='requests196Search';search.type='search';search.placeholder='Buscar solicitud, empresa o contacto…';search.setAttribute('aria-label','Buscar solicitudes');search.value=requests196Search;
+  const grid=case191Node('div','requests196-grid'),empty=case191Node('p','case191-muted','No hay solicitudes que coincidan con la búsqueda.');empty.hidden=true;
+  root.append(search,grid,empty);rows[0].parentNode.insertBefore(root,rows[0]);
+  for(const row of rows){
+   const brand=row.querySelector('b')?.textContent.trim()||'Solicitud';
+   const raw=row.textContent;
+   const logo=case191Node('span','history192-logo',brand.slice(0,2).toUpperCase());
+   logo.style.background=brand.toUpperCase().includes('COPPEL')?'#a68b24':brand.toUpperCase().includes('IQOS')?'#148e91':'#23578b';
+   const title=case191Node('div','requests196-title'),label=case191Node('div');
+   label.append(case191Node('strong','',brand),case191Node('small','','Solicitud #'+row.dataset.conv));title.append(logo,label);
+   row.prepend(title);row.dataset.requests196Search=raw+' '+row.dataset.conv;
+   const open=row.querySelector('.open-request-chat');if(open)open.textContent='Abrir solicitud →';
+   grid.append(row);
+  }
+  function draw(){requests196Search=search.value;const q=search.value.trim().toLowerCase();let count=0;
+   for(const row of rows){row.hidden=!row.dataset.requests196Search.toLowerCase().includes(q);if(!row.hidden)count++}
+   empty.hidden=count>0;
+  }
+  search.oninput=draw;draw();
+  if(hadFocus&&token===requests196Token){search.focus({preventScroll:true});try{search.setSelectionRange(cursor,cursor)}catch(_){}}
+  if(typeof psPermissionSweep==='function')psPermissionSweep();
+  return result;
  };
 }
 

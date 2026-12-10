@@ -84,3 +84,14 @@ def test_case_chat_reuses_original_actions_and_scoped_history():
     assert '.case191-layout' in ui._html()
     assert 'header,summary,tabs,layout,settings' in whatsapp_web_dashboard.JS
     assert 'flex-wrap:wrap;overflow:visible!important' in whatsapp_web_dashboard.JS
+
+
+def test_company_history_and_inline_photo_paths():
+    from app.routers import dashboard_email_milestone_patch as ui
+    js=ui._js()
+    assert 'history192Cards' in js and '/api/conversation-history/companies' in js
+    assert 'history192OpenCompany' in js
+    assert "'/api/conversaciones/'+id+'/fotografias'" in js
+    assert 'Number(p.message_id)===Number(m.id)' in js
+    assert 'Imagen no disponible en este mensaje' in js
+    assert '.history192-grid' in ui._html()

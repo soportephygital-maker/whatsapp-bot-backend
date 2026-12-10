@@ -320,7 +320,7 @@ const _users97=typeof users==='function'?users:null;
 if(_users97){users=async function(){const out=await _users97();await injectMobileSupportAccount97();return out}}
 
 async function showChatPhotos99(conversationId){
-  const content=document.getElementById('content');if(!content)return;
+  const content=document.getElementById('content'),originalChat=document.getElementById('chatBox');if(!content||!originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   const old=document.getElementById('chatPhotos99');if(old)old.remove();
   const ticket=await ticketForConversationId(conversationId);if(!ticket)return;
   let rows=[];try{rows=await api(`/api/tickets/${ticket.id}/adjuntos`)}catch(_){return}
@@ -328,7 +328,8 @@ async function showChatPhotos99(conversationId){
   const box=document.createElement('div');box.id='chatPhotos99';box.className='case-photo-gallery';box.innerHTML=`<h3>📷 Fotos recibidas en este chat</h3><div class="muted">${photos.length} imagen(es) asociadas al ticket.</div><div class="case-photo-grid"></div>`;
   const grid=box.querySelector('.case-photo-grid');
   for(const p of photos){const item=document.createElement('div');item.className='case-photo-item';item.innerHTML=`<div class="case-photo-loading">Cargando...</div><div class="case-photo-meta">${esc(p.filename||'imagen')}</div>`;grid.appendChild(item);try{const url=await casePhotoBlobUrl(ticket.id,p.id);item.querySelector('.case-photo-loading')?.remove();const img=document.createElement('img');img.src=url;img.alt=p.filename||'Evidencia';img.onclick=()=>openCasePhoto(url);item.insertBefore(img,item.firstChild)}catch(_){item.querySelector('.case-photo-loading').textContent='No disponible'}}
-  const firstCard=content.querySelector('.card');if(firstCard)firstCard.insertAdjacentElement('afterend',box);else content.prepend(box);
+  if(!originalChat.isConnected||document.getElementById('chatBox')!==originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
+  const target=content.querySelector('.case191-tools');if(target){if(!target.querySelector('.case-photo-gallery'))target.append(box)}else{const firstCard=content.querySelector('.card');if(firstCard)firstCard.insertAdjacentElement('afterend',box);else content.prepend(box)}
 }
 const _openChat99=typeof openChat==='function'?openChat:null;if(_openChat99){openChat=async function(id){const out=await _openChat99(id);setTimeout(()=>showChatPhotos99(id),80);return out}}
 
@@ -380,8 +381,9 @@ window.__phygitalDiagnosticsAutoRefreshDisabled=true;
 
 async function installConversationBotToggle109(conversationId){
   if(!operate())return;
-  const root=document.getElementById('content');if(!root)return;
+  const root=document.getElementById('content'),originalChat=document.getElementById('chatBox');if(!root||!originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   let rows=[];try{rows=await api('/api/conversaciones')}catch(_){return}
+  if(!originalChat.isConnected||document.getElementById('chatBox')!==originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   const conv=(rows||[]).find(x=>Number(x.id)===Number(conversationId));if(!conv)return;
   const old=document.getElementById('conversationBotMode109');if(old)old.remove();
   const enabled=conv.bot_enabled!==false;
@@ -389,7 +391,7 @@ async function installConversationBotToggle109(conversationId){
   box.style.margin='12px 0';
   box.innerHTML=`<div class="section-title"><div><b>🤖 Respuestas automáticas</b><div class="muted">${enabled?'El bot puede responder en esta conversación.':'Modo manual: el bot no responderá a este chat hasta que lo actives.'}</div></div><button id="toggleConversationBot109" style="width:auto">${enabled?'⏸️ Pausar bot':'▶️ Activar bot'}</button></div>`;
   const chatBox=document.getElementById('chatBox');
-  if(chatBox)chatBox.insertAdjacentElement('beforebegin',box);else root.prepend(box);
+  const target=root.querySelector('.case191-tools');if(target)target.prepend(box);else if(chatBox)chatBox.insertAdjacentElement('beforebegin',box);else root.prepend(box);
   const btn=box.querySelector('#toggleConversationBot109');
   btn.onclick=async()=>{
     btn.disabled=true;
@@ -428,7 +430,7 @@ function home185List(){
   const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
   const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
   info.append(name,issue,meta);
-  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):home185Nav('navHelp');
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):r.conversation_id?openChat(Number(r.conversation_id)):home185Nav('navHelp');
   item.append(avatar,info,button);host.append(item);
  }
 }
@@ -568,6 +570,89 @@ async function renderPermissions189(){
 const _perm189Chrome=installHome185Chrome;installHome185Chrome=function(){_perm189Chrome();installPermissions189()};
 
 const _wa190LiveRefresh=typeof liveRefresh==='function'?liveRefresh:null;if(_wa190LiveRefresh){liveRefresh=async function(){if(document.getElementById('phygitalWhatsAppWorkspace'))return;return _wa190LiveRefresh()}};
+
+
+/* UI191: case chats use the same three-panel visual language, but keep
+   their original conversation id, endpoints, permission checks and actions. */
+let case191Opening=0,case191Drafts=new Map(),case191Token='',case191RefreshBusy=false;
+function case191Node(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node}
+function case191Current(id,box){return Number(LIVE_CHAT_ID)===Number(id)&&LIVE_VIEW==='chat'&&box&&box.isConnected&&$('chatBox')===box}
+function case191Name(row){return row?.customer_name||row?.contact_name||row?.company_name||'Conversación'}
+function case191Number(row){const v=String(row?.wa_user_id||'');const m=v.match(/(?:^|:)(52[0-9]{10})$/);return m?'+'+m[1]:''}
+function case191Remember(){const token=localStorage.getItem(TK)||'';if(token!==case191Token){case191Token=token;case191Drafts.clear();return}const root=$('case191Workspace'),input=$('replyText');if(root&&input)case191Drafts.set(root.dataset.conversation,input.value)}
+function case191Filter(root,rows,id,query=''){
+ const list=root.querySelector('.case191-list');if(!list)return;
+ const needle=query.trim().toLowerCase(),oldTop=list.scrollTop;
+ list.replaceChildren();
+ for(const row of rows){const name=case191Name(row),number=case191Number(row);if(![name,number,row.company_name,row.state,row.status,row.id].join(' ').toLowerCase().includes(needle))continue;
+  const b=case191Node('button','case191-contact'+(Number(row.id)===Number(id)?' active':''));b.type='button';b.setAttribute('aria-pressed',String(Number(row.id)===Number(id)));
+  const avatar=case191Node('span','case191-avatar',name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());
+  const detail=case191Node('span','case191-contact-text');detail.append(case191Node('strong','',name),case191Node('small','',number||'Caso #'+row.id),case191Node('small','case191-status',({closed:'Finalizada',human_active:'Atención humana',help_pending:'Esperando asesor',bot_paused:'Chatbot pausado',open:'Abierta'})[row.status]||row.status||'Sin estado'));
+  b.append(avatar,detail);b.onclick=()=>{if(Number(row.id)!==Number(id)){case191Remember();openChat(Number(row.id))}};list.append(b);
+ }
+ if(!list.children.length)list.append(case191Node('p','case191-muted','No hay conversaciones coincidentes.'));
+ list.scrollTop=oldTop;
+}
+function case191Arrange(root,id,box,record,rows){
+ if(!case191Current(id,box))return;
+ const host=$('content'),old=[...host.children],back=$('backChats'),input=$('replyText'),send=$('sendReply');
+ const layout=case191Node('div','case191-layout');root.append(layout);
+ const left=case191Node('aside','case191-left'),center=case191Node('section','case191-center'),right=case191Node('aside','case191-right');
+ const top=case191Node('div','case191-top');top.append(case191Node('h2','','💬 Conversación de soporte'),case191Node('span','case191-muted','Expediente #'+id+' · Historial autorizado'));
+ const leftHead=case191Node('div','case191-left-head'),search=case191Node('input');search.placeholder='Buscar conversación, tienda o ticket…';search.setAttribute('aria-label','Buscar conversaciones autorizadas');leftHead.append(case191Node('h3','','Conversaciones'),search);
+ const list=case191Node('div','case191-list');left.append(leftHead,list);
+ const chatHead=case191Node('div','case191-chat-head'),identity=case191Node('div','case191-identity'),name=case191Name(record),avatar=case191Node('span','case191-avatar',name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());
+ identity.append(case191Node('strong','',name),case191Node('small','',case191Number(record)||'Conversación #'+id));
+ const details=case191Node('button','case191-icon','ⓘ');details.type='button';details.title='Mostrar datos y controles del expediente';details.setAttribute('aria-label',details.title);details.setAttribute('aria-expanded','true');details.onclick=()=>{const closed=layout.classList.toggle('case191-hide-right');details.setAttribute('aria-expanded',String(!closed))};
+ if(back){back.textContent='←';back.title='Volver a conversaciones';back.setAttribute('aria-label','Volver a conversaciones');chatHead.append(back)}
+ chatHead.append(avatar,identity,details);
+ const status=case191Node('div','case191-chat-status');status.append(case191Node('span','','● '+(({closed:'Finalizada',human_active:'Atención humana',help_pending:'Esperando asesor',bot_paused:'Chatbot pausado',open:'Conversación abierta'})[record?.status]||'Historial del expediente')));
+ const composer=case191Node('div','case191-composer');
+ if(input&&send){input.placeholder='Escribe un mensaje…';send.textContent='➤ Enviar';composer.append(input,send);input.value=case191Drafts.get(String(id))||input.value;input.addEventListener('input',()=>case191Drafts.set(String(id),input.value));send.addEventListener('click',()=>case191Drafts.delete(String(id)),true)}else composer.append(case191Node('span','case191-muted','Consulta de historial · Solo lectura'));
+ center.append(chatHead,status,box,composer);
+ const rightHead=case191Node('div','case191-right-head'),close=case191Node('button','case191-icon','×');close.type='button';close.title='Cerrar datos';close.onclick=()=>details.click();rightHead.append(case191Node('h3','','Ticket y cliente'),close);
+ const client=case191Node('div','case191-client');for(const [label,value] of [['Empresa',record?.company_name||'Sin identificar'],['Contacto',case191Number(record)||'Por identificar'],['Conversación','#'+id]]){const field=case191Node('div','case191-field');field.append(case191Node('small','',label),case191Node('strong','',value));client.append(field)}
+ const tools=case191Node('div','case191-tools');right.append(rightHead,client,tools);
+ // Move existing live nodes, not copies. Preserve ticket tracking, case actions,
+ // reply handlers, bot toggle and photographic evidence with their original rights.
+ const excluded=new Set([back,input,send,box]);
+ for(const node of old){if(excluded.has(node)||node===root)continue;if(node.tagName==='H2'&&node.textContent.trim()==='Chat')continue;
+  if(node.tagName==='DIV'&&!node.querySelector('button,input,select,textarea,.card')&&node.children.length===1&&node.firstElementChild?.tagName==='B'&&!node.className)continue;
+  tools.append(node);
+ }
+ layout.append(left,center,right);root.prepend(top);host.replaceChildren(root);
+ if(matchMedia('(max-width:1000px)').matches){layout.classList.add('case191-hide-right');details.setAttribute('aria-expanded','false')}
+ search.oninput=()=>case191Filter(root,rows,id,search.value);case191Filter(root,rows,id);
+ box.scrollTop=box.scrollHeight;
+}
+const _case191OpenChat=openChat;
+openChat=async function(id){
+ id=Number(id);if(!Number.isInteger(id)||id<=0)return;
+ case191Remember();const generation=++case191Opening,token=localStorage.getItem(TK);
+ await _case191OpenChat(id);
+ const box=$('chatBox');if(generation!==case191Opening||!case191Current(id,box)||localStorage.getItem(TK)!==token)return;
+ let rows=[];try{rows=await api('/api/conversaciones')}catch(_){}
+ if(generation!==case191Opening||!case191Current(id,box)||localStorage.getItem(TK)!==token)return;
+ const record=rows.find(x=>Number(x.id)===id)||{id};const root=case191Node('section','case191-workspace');root.id='case191Workspace';root.dataset.conversation=String(id);
+ case191Arrange(root,id,box,record,rows);
+};
+const _case191LiveChat=liveChat;
+liveChat=async function(){
+ const root=$('case191Workspace');if(!root)return _case191LiveChat();
+ const box=$('chatBox'),id=Number(root.dataset.conversation),token=localStorage.getItem(TK);if(case191RefreshBusy||!case191Current(id,box))return;
+ case191RefreshBusy=true;
+ try{
+  const msgs=await api('/api/conversaciones/'+id+'/mensajes');
+  if(!case191Current(id,box)||localStorage.getItem(TK)!==token||$('case191Workspace')!==root)return;
+  const signature=JSON.stringify(msgs);if(root.dataset.messageSignature===signature)return;root.dataset.messageSignature=signature;
+  const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80,top=box.scrollTop;
+  const old=new Map([...box.children].filter(x=>x.dataset.messageKey).map(x=>[x.dataset.messageKey,x]));
+  const nodes=msgs.map((m,i)=>{const key=JSON.stringify([m.id??i,m.direction,m.body,m.created_at,m.sender,m.delivery?.delivery_status]);if(old.has(key))return old.get(key);const bubble=case191Node('div','bubble '+(m.direction==='inbound'?'in':'out'));bubble.dataset.messageKey=key;bubble.append(case191Node('b','',m.direction==='inbound'?'Cliente':m.sender||'Bot'),case191Node('div','',m.body||''),case191Node('div','muted',m.created_at||''));if(m.direction==='outbound'&&m.delivery?.delivery_status)bubble.append(case191Node('div','delivery-state','Estado: '+m.delivery.delivery_status));return bubble});
+  if(!nodes.length)nodes.push(case191Node('div','muted','Sin mensajes.'));
+  const keep=new Set(nodes);for(const node of [...box.children])if(!keep.has(node))node.remove();nodes.forEach((node,i)=>{if(box.children[i]!==node)box.insertBefore(node,box.children[i]||null)});
+  box.scrollTop=nearBottom?box.scrollHeight:top;
+ }catch(_){}finally{case191RefreshBusy=false}
+};
 
 '''
     marker='\n})();'

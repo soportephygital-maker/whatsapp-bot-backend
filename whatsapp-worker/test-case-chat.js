@@ -8,9 +8,9 @@ assert(start>=0&&end>start);
 const mock=`
 const TK='test-token',$=id=>document.getElementById(id);
 let LIVE_CHAT_ID=null,LIVE_VIEW='',calls=0;
-const data=[{id:12,company_name:'IQOS',wa_user_id:'local:525550000001',status:'open'},{id:13,company_name:'Coppel',wa_user_id:'local:525550000002',status:'human_active'}];
+const data=[{id:12,company_id:1,company_name:'IQOS',wa_user_id:'local:525550000001',status:'open'},{id:13,company_id:2,company_name:'Coppel',wa_user_id:'local:525550000002',status:'human_active'}];
 let msgs=[{id:1,direction:'inbound',body:'Hola',created_at:'2026-12-10'}];
-async function api(path){if(path==='/api/conversaciones')return data;if(path.endsWith('/mensajes'))return msgs;throw Error(path)}
+async function api(path){if(path==='/api/conversation-history/companies')return [{id:1,key:'IQOS',name:'IQOS',total:1,open:1,closed:0},{id:2,key:'COPPEL',name:'Coppel',total:1,open:1,closed:0}];if(path==='/api/conversaciones')return data;if(path.endsWith('/mensajes'))return msgs;throw Error(path)}
 async function openChat(id){
  LIVE_VIEW='chat';LIVE_CHAT_ID=id;
  $('content').innerHTML='<button id="backChats">Regresar</button><h2>Chat</h2><div><b>Empresa</b></div><div class="ticket-status-card"><button id="follow">Seguimiento</button></div><div class="card chat" id="chatBox"><div class="bubble in">Hola</div></div><textarea id="replyText"></textarea><button id="sendReply">Enviar</button><div class="case-photo-gallery">Evidencia</div>';
@@ -18,7 +18,10 @@ async function openChat(id){
  $('sendReply').onclick=async()=>{calls++;await openChat(id)};
 }
 async function liveChat(){}
-window.testData={get calls(){return calls},msgs,open:id=>openChat(id),refresh:()=>liveChat()};
+function markDashboardNavActive(){}
+async function conv(companyId=null){LIVE_VIEW='conv';LIVE_CHAT_ID=null;$('content').innerHTML=data.filter(x=>companyId==null||x.company_id===companyId).map(x=>'<div class="row" data-conv="'+x.id+'"><button class="open-chat">'+x.company_name+'</button></div>').join('')}
+
+window.testData={get calls(){return calls},msgs,open:id=>openChat(id),refresh:()=>liveChat(),history:()=>conv()};
 `;
 (async()=>{try{
  w.eval(mock+source.slice(start,end));
@@ -38,5 +41,7 @@ window.testData={get calls(){return calls},msgs,open:id=>openChat(id),refresh:()
  root.querySelector('.case191-right-head button').click();assert(root.querySelector('.case191-layout').classList.contains('case191-hide-right'));
  root.querySelector('#sendReply').click();await new Promise(r=>setTimeout(r,30));
  assert.equal(w.testData.calls,2);assert.equal(d.getElementById('replyText').value,'');
+ await w.testData.history();assert.equal(d.querySelectorAll('.history192-card').length,3);
+ d.querySelector('.history192-card').click();await new Promise(r=>setTimeout(r,30));assert(d.querySelector('.history192-company'));assert.equal(d.querySelectorAll('.history192-cases [data-conv]').length,1);
  console.log('Case chat: three panels, original actions, evidence, drafts and incremental refresh passed');
 }finally{w.close()}})().catch(e=>{console.error(e);process.exitCode=1});

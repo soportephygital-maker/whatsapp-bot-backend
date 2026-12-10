@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from sqlalchemy import func, case
 
 from ..auth import get_current_user, require_primary_admin
 from ..database import get_db
@@ -13,6 +14,7 @@ from ..services.user_access import (
     can_access_company,
     permissions_for_user,
     visible_companies_query,
+    require_user_permission,
 )
 
 router = APIRouter(tags=['access-control'])
@@ -160,6 +162,29 @@ def scoped_companies(user: User = Depends(get_current_user), db: Session = Depen
         'arbol_decisiones': c.decision_tree,
         'identificacion': identification_profile(c),
     } for c in companies]
+
+
+@router.get('/api/conversation-history/companies')
+def history_company_summary(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_user_permission(db, user, 'view_conversations')
+    allowed = allowed_company_ids(db, user)
+    query = db.query(Conversation.company_id, func.count(Conversation.id),
+                     func.sum(case((Conversation.status == 'closed', 1), else_=0)))
+    if allowed is not None:
+        query = query.filter(Conversation.company_id.in_(allowed))
+    counts = {cid: (int(total), int(closed or 0)) for cid, total, closed in
+              query.group_by(Conversation.company_id).all()}
+    result = []
+    for company in visible_companies_query(db, user).order_by(Company.name).all():
+        total, closed = counts.get(company.id, (0, 0))
+        if company.is_active or total:
+            result.append({'id': company.id, 'name': company.name, 'key': company.company_key,
+                           'total': total, 'closed': closed, 'open': total-closed})
+    if None in counts:
+        total, closed = counts[None]
+        result.append({'id': None, 'name': 'Sin marca', 'key': 'SM',
+                       'total': total, 'closed': closed, 'open': total-closed})
+    return result
 
 
 @router.get('/api/conversaciones')

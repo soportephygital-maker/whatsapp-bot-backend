@@ -14,7 +14,7 @@ from ..services.ai_learning import admin_chat, learning_status
 from ..services.case_event_notifications import send_case_event_email
 from ..services.case_reports import build_chat_pdf, build_summary_pdf
 from ..services.ticketing import add_ticket_followup, ticket_code, ticket_dict, ticket_tracking
-from ..services.user_access import allowed_company_ids, can_access_company
+from ..services.user_access import allowed_company_ids, can_access_company, has_permission, require_user_permission
 
 router = APIRouter(prefix='/api', tags=['case-management'])
 MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
@@ -117,9 +117,42 @@ def add_followup_with_email(ticket_id: int, data: TicketFollowupCreate, operator
     return ticket_dict(ticket, company, store, db=db)
 
 
+def _check_photo_ticket(db, user, ticket):
+    if not can_access_company(db, user, ticket.company_id) or not any(
+        has_permission(db, user, key) for key in ('view_conversations', 'view_reports', 'close_cases')
+    ):
+        raise HTTPException(status_code=403, detail='No tienes acceso a las evidencias de este caso')
+
+
+@router.get('/conversaciones/{conversation_id}/fotografias')
+def conversation_photo_metadata(conversation_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_user_permission(db, user, 'view_conversations')
+    conversation = db.get(Conversation, conversation_id)
+    if not conversation:
+        raise HTTPException(status_code=404, detail='Conversación no encontrada')
+    allowed = allowed_company_ids(db, user)
+    if allowed is not None and conversation.company_id not in allowed:
+        raise HTTPException(status_code=403, detail='No tienes acceso a esta conversación')
+    query = db.query(CaseAttachment.id, CaseAttachment.ticket_id, CaseAttachment.message_id,
+                     CaseAttachment.filename, CaseAttachment.content_type).join(
+        SupportTicket, SupportTicket.id == CaseAttachment.ticket_id
+    ).join(Message, Message.id == CaseAttachment.message_id).filter(
+        SupportTicket.conversation_id == conversation_id,
+        Message.conversation_id == conversation_id,
+        Message.direction == 'inbound',
+        CaseAttachment.size_bytes > 0,
+        CaseAttachment.content_type.in_(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+    )
+    if allowed is not None:
+        query = query.filter(SupportTicket.company_id.in_(allowed))
+    return [dict(id=r.id, ticket_id=r.ticket_id, message_id=r.message_id,
+                 filename=r.filename, content_type=r.content_type)
+            for r in query.order_by(CaseAttachment.id).all()]
+
+
 @router.get('/tickets/{ticket_id}/adjuntos')
 def list_attachments(ticket_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _ticket_or_404(ticket_id, db)
+    _check_photo_ticket(db, _, _ticket_or_404(ticket_id, db))
     rows = db.query(CaseAttachment).filter(CaseAttachment.ticket_id == ticket_id).order_by(CaseAttachment.created_at.asc()).all()
     return [{'id': r.id, 'message_id': r.message_id, 'filename': r.filename, 'content_type': r.content_type, 'size_bytes': r.size_bytes, 'source': r.source, 'uploaded_by': r.uploaded_by, 'created_at': r.created_at} for r in rows]
 
@@ -141,6 +174,7 @@ async def upload_attachment(ticket_id: int, file: UploadFile = File(...), messag
 
 @router.get('/tickets/{ticket_id}/adjuntos/{attachment_id}')
 def download_attachment(ticket_id: int, attachment_id: int, _: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _check_photo_ticket(db, _, _ticket_or_404(ticket_id, db))
     row = db.query(CaseAttachment).filter(CaseAttachment.id == attachment_id, CaseAttachment.ticket_id == ticket_id).first()
     if not row:
         raise HTTPException(status_code=404, detail='Adjunto no encontrado')

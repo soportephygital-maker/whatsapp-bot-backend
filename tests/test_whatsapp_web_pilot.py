@@ -607,3 +607,38 @@ def test_permission_matrix_update_preserves_company_scope():
         assert result["permissions"]["view_requests"] is True
         assert user.role=="operador"
         assert p.allowed_company_ids(db,user)=={company.id}
+
+
+def test_history_company_cards_and_linked_photo_scope():
+    from app.models import Message, CaseAttachment
+    from app.routers.access_control import history_company_summary
+    from app.routers.case_management_patch import conversation_photo_metadata, download_attachment
+    with p.SessionLocal() as db:
+        Message.__table__.create(db.get_bind(), checkfirst=True)
+        CaseAttachment.__table__.create(db.get_bind(), checkfirst=True)
+        user=User(username="history-reader",password_hash="test",role="lector",is_active=True)
+        a=Company(company_key="visible",name="Visible")
+        b=Company(company_key="hidden",name="Hidden")
+        db.add_all([user,a,b]);db.flush()
+        db.add(UserPermission(user_id=user.id,permissions={"_company_scope_configured":True}))
+        db.add(UserCompanyAccess(user_id=user.id,company_id=a.id))
+        first=Conversation(company_id=a.id,wa_user_id="test",status="closed")
+        second=Conversation(company_id=b.id,wa_user_id="test",status="open")
+        db.add_all([first,second]);db.flush()
+        tickets=[SupportTicket(company_id=c.company_id,conversation_id=c.id,subject="Case") for c in (first,second)]
+        messages=[Message(conversation_id=c.id,direction="inbound",body="[Imagen recibida]") for c in (first,second)]
+        db.add_all(tickets+messages);db.flush()
+        images=[CaseAttachment(ticket_id=t.id,message_id=m.id,filename="test.jpg",content_type="image/jpeg",size_bytes=3,data=b"abc") for t,m in zip(tickets,messages)]
+        unlinked=CaseAttachment(ticket_id=tickets[0].id,filename="unlinked.jpg",content_type="image/jpeg",size_bytes=3,data=b"abc")
+        db.add_all(images+[unlinked]);db.commit()
+        summary=history_company_summary(user,db)
+        assert len(summary)==1 and summary[0]["id"]==a.id
+        assert summary[0]["total"]==1 and summary[0]["closed"]==1
+        photos=conversation_photo_metadata(first.id,user,db)
+        assert [x["id"] for x in photos]==[images[0].id]
+        with pytest.raises(HTTPException) as exc:
+            conversation_photo_metadata(second.id,user,db)
+        assert exc.value.status_code==403
+        with pytest.raises(HTTPException) as exc:
+            download_attachment(tickets[1].id,images[1].id,user,db)
+        assert exc.value.status_code==403

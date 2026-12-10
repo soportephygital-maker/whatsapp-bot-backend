@@ -462,7 +462,11 @@ def test_advisor_claim_transfer_and_internal_notes(monkeypatch):
             p.workspace_send(p.Outbound(text="not claimed",recipient=recipient),first)
         def change(action,user,**extra):
             return p.update_workspace_case(p.CaseUpdate(account=account,recipient=recipient,action=action,**extra),user)
+        assert p.workspace_overview(first)["waiting"]==1
+        assert p.workspace_overview(first)["human"]==0
         assert change("claim",first)["owner_id"]==first.id
+        assert p.workspace_overview(first)["waiting"]==0
+        assert p.workspace_overview(first)["human"]==1
         with pytest.raises(HTTPException):
             change("claim",second)
         with pytest.raises(HTTPException):

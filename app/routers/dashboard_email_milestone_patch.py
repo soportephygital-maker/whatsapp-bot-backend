@@ -361,7 +361,7 @@ def _html() -> str:
 .history192-metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px;border-top:1px solid #294762;padding-top:15px}.history192-metrics>div{display:grid;gap:4px}.history192-metrics b{font-size:27px}.history192-metrics .open b{color:#f2b940}.history192-metrics .closed b{color:#42d6a0}
 .history192-link{background:#153957;border-radius:8px;padding:10px 12px;color:#d9ebfc;font-size:13px}
 .history192-company-head{display:flex;align-items:center;gap:12px}.history192-company-head button{width:auto!important}.history192-cases{display:grid;gap:12px}.history192-cases .row[data-conv]{border:1px solid #295171!important;border-radius:12px!important;padding:15px!important;margin:0!important;background:#0d2439!important}.history192-cases [hidden]{display:none!important}
-.history192-cases.history192-case-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(330px,100%),1fr));gap:17px;align-items:stretch}
+.history192-cases.history192-case-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:17px;align-items:stretch}
 .history192-case-grid .history192-case-card{display:flex!important;flex-direction:column;gap:12px;min-width:0;overflow-wrap:anywhere;text-align:left;padding:20px!important;border:1px solid #295171!important;border-radius:15px!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;margin:0!important}
 .history192-case-card .history192-case-title{display:flex;gap:12px;align-items:center;min-width:0}
 .history192-case-card .history192-case-title>div{min-width:0;display:grid;gap:5px}
@@ -376,6 +376,7 @@ def _html() -> str:
 .history192-case-card .delete-conv,.history192-case-card .delete-conversation{width:auto!important;font-size:12px!important;align-self:flex-start}
 .history192-case-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.history192-case-tools button{width:auto!important}
 #content:has(.history192-company) #dashOverview{display:none!important}
+.history192-company{display:grid;gap:17px;margin-top:14px}.history192-case-grid .ticket-status-card{margin:0!important;min-width:0}
 
 .case192-photo{margin:8px 0;display:grid;gap:6px;max-width:100%}.case192-photo img{max-width:100%;max-height:320px;object-fit:contain;display:block;border-radius:8px;cursor:zoom-in}.case192-photo-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.case192-photo-actions a{color:#a9d5fa;font-size:11px}.case192-photo-actions button{font-size:11px!important;padding:5px 8px!important}
 </style></head>''', 1)
@@ -591,7 +592,7 @@ renderGeneralDashboard=async function(){
  try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
  const content=document.getElementById('content');if(!content)return;
  err('');
- content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-194</span></div></section>';
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-195</span></div></section>';
  const root=home185Root();
  root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
  root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
@@ -791,10 +792,10 @@ async function history192OpenCompany(company){
  const generation=++history192Generation,token=localStorage.getItem(TK);
  history192Company=company.id===null?'unassigned':company.id;
  await _history192Conv(company.id==='all'||company.id===null?null:company.id);
- if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
+ if(generation!==history192Generation||!['conv','conversations'].includes(LIVE_VIEW)||token!==localStorage.getItem(TK))return;
  const host=$('content');if(!host)return;
  const rows=[...host.querySelectorAll('[data-conv]')].filter(n=>n.matches('.row')||n.querySelector('.open-chat'));
- if(company.id===null){try{const scoped=await api('/api/conversaciones');if(generation!==history192Generation||LIVE_VIEW!=='conv')return;const ids=new Set(scoped.filter(x=>x.company_id==null).map(x=>String(x.id)));for(const row of rows)if(!ids.has(String(row.dataset.conv)))row.remove()}catch(e){err(e.message);return}}
+ if(company.id===null){try{const scoped=await api('/api/conversaciones');if(generation!==history192Generation||!['conv','conversations'].includes(LIVE_VIEW))return;const ids=new Set(scoped.filter(x=>x.company_id==null).map(x=>String(x.id)));for(const row of rows)if(!ids.has(String(row.dataset.conv)))row.remove()}catch(e){err(e.message);return}}
  const root=case191Node('section','history192 history192-company'),head=case191Node('div','history192-company-head'),back=case191Node('button','','← Empresas'),search=case191Node('input');
  back.type='button';back.onclick=history192Cards;search.placeholder='Buscar conversación o ticket…';head.append(back,case191Node('h2','',company.name));root.append(head,case191Node('p','case191-muted','Conversaciones recientes de esta selección · hasta 200 registros.'),search);
  const list=case191Node('div','history192-cases history192-case-grid'),tools=case191Node('div','history192-case-tools');
@@ -802,9 +803,9 @@ async function history192OpenCompany(company){
  const liveRows=rows.filter(n=>n.isConnected&&!rows.some(parent=>parent!==n&&parent.contains(n)));
  const existingText=host.innerText;
  for(const b of host.querySelectorAll('button'))if(!liveRows.some(row=>row.contains(b))&&b.textContent.trim()==='Tickets')tools.append(b);
- let records=[];try{records=await api('/api/conversaciones'+(company.id!=null&&company.id!=='all'?'?company_id='+encodeURIComponent(company.id):''))}catch(_){}
- if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
- const byId=new Map(records.map(r=>[String(r.id),r]));
+ let records=[];try{records=await cachedApi('/api/conversaciones'+(company.id!=null&&company.id!=='all'?'?company_id='+encodeURIComponent(company.id):''))}catch(_){}
+ if(generation!==history192Generation||!['conv','conversations'].includes(LIVE_VIEW)||token!==localStorage.getItem(TK))return;
+ const byId=new Map((Array.isArray(records)?records:[]).map(r=>[String(r.id),r]));
  for(const row of liveRows){
   if(!row.isConnected)continue;
   const record=byId.get(String(row.dataset.conv));

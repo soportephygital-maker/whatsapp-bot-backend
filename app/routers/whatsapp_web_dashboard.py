@@ -80,7 +80,7 @@ JS = r"""
   for(const label of ['Todas','Esperando asesor','En atención humana','Pendientes de respuesta','Chatbot activo','Pausadas','Finalizadas']){const option=el('option',label);option.value=label;filter.append(option)}
   let activeRecipient='', currentMessages=[], contacts=[], connected=false, sending=false, botEnabled=false, botBusy=false;
   let historyRows=[], historyFor='', nextBefore=null, historyLoading=false, historyRevision='', historyGeneration=0, deletingHistory=false;
-  const canSend=()=>sendView&&connected&&contacts.some(c=>c.phone===activeRecipient&&c.can_send);
+  const canSend=()=>sendView&&connected&&contacts.some(c=>c.phone===activeRecipient&&c.can_send&&(c.bot_mode!=='human'||c.owned_by_me));
   function contactTitle(c){return [c.name,c.company,c.store,c.position].filter(Boolean).join(' · ')}
   function selectContact(phone){
    if(sending||phone===activeRecipient)return;
@@ -120,14 +120,14 @@ JS = r"""
   for(const [value,label] of [['normal','Normal'],['alta','Alta'],['critica','Crítica']]){const o=el('option',label);o.value=value;priority.append(o)}
   caseActions.append(take,assignees,assign,el('label','Prioridad'),priority);
   casePanel.append(caseSummary,caseInfo,caseActions,notesToggle,caseFeedback);
-  let caseRequest=0,caseData=null;
+  let caseRequest=0,caseData=null,caseDataRecipient='',caseDataAccount='';
   async function loadCase(){
    const account=viewAccount,recipient=activeRecipient,request=++caseRequest;
    if(!account||!recipient)return;
    try{
     const d=await api('pilot/workspace/case?account='+encodeURIComponent(account)+'&recipient='+encodeURIComponent(recipient));
     if(panel!==container||request!==caseRequest||recipient!==activeRecipient||account!==viewAccount)return;
-    caseData=d;renderCase();
+    caseData=d;caseDataRecipient=recipient;caseDataAccount=account;renderCase();
    }catch(e){if(request===caseRequest){caseData=null;caseFeedback.textContent=e.message;renderCase()}}
   }
   async function caseUpdate(action,extra={}){
@@ -151,7 +151,8 @@ JS = r"""
    caseInfo.replaceChildren(el('p','Empresa: '+(c.company_name||c.company||'Sin identificar')),el('p','Tienda: '+(c.store_name||c.store||'Sin identificar')),el('p','Ticket: '+(c.ticket_code||'Sin ticket asociado')),el('p','Asesor: '+(c.owner_name||'Sin asignar')));
    take.hidden=!sendView||c.bot_mode!=='human'||Boolean(c.owner_id);
    assign.hidden=assignees.hidden=!adminView||c.bot_mode!=='human';
-   const choices=caseData?.assignees||[];
+   const info=caseDataRecipient===activeRecipient&&caseDataAccount===viewAccount?caseData:null;
+   const choices=info?.assignees||[];
    if(assignees.dataset.contact!==activeRecipient||assignees.options.length!==choices.length+1){
     assignees.dataset.contact=activeRecipient;assignees.replaceChildren(el('option','Selecciona asesor'));assignees.options[0].value='';
     for(const u of choices){const option=el('option',u.name);option.value=String(u.id);assignees.append(option)}
@@ -159,7 +160,7 @@ JS = r"""
    assign.disabled=!choices.length;
    priority.value=c.priority||'normal';priority.disabled=!sendView||Boolean(c.owner_id&&!c.owned_by_me);
    noteInput.hidden=addNote.hidden=!sendView||Boolean(c.owner_id&&!c.owned_by_me);
-   const notes=caseData?.notes||[];
+   const notes=info?.notes||[];
    caseNotes.replaceChildren(...(notes.length?notes.map(n=>{const row=el('div');row.className='wa-note';row.append(el('strong',n.author+' · '+new Date(n.at*1000).toLocaleString()),el('p',n.text));return row}):[el('p','Sin notas internas')]));
   }
   const form=el('section');form.hidden=true;form.style.cssText='border:1px solid var(--ps-line,#2b587f);padding:14px;border-radius:12px;margin-bottom:12px';
@@ -182,7 +183,7 @@ JS = r"""
     const d=await api('pilot/enroll','POST',{contact_id:Number(destination.value)});
     if(panel!==container)return;
     contacts=contacts.filter(c=>c.phone!==d.contact.phone);contacts.push({...d.contact,can_send:true});
-    activeRecipient=d.contact.phone;input.value=initial.value;resetHistory();form.hidden=true;renderChat();updateList();input.focus();await refresh();
+    activeRecipient=d.contact.phone;input.value=initial.value;caseData=null;noteInput.value='';resetHistory();form.hidden=true;renderChat();updateList();input.focus();await refresh();
    }catch(e){formStatus.textContent=e.message}finally{compose.disabled=!sendView||!connected}
   };
   cancel.onclick=()=>{form.hidden=true;};
@@ -458,7 +459,7 @@ JS = r"""
     contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
     chatTitle.textContent=selected?selected.name:'Conversación';renderCase();
     send.disabled=!canSend()||sending;input.disabled=!canSend();quick.disabled=!canSend();
-    mode.textContent=ownedElsewhere?'Atención a cargo de '+selected.owner_name:!sendView?'Solo lectura':canSend()?'Puedes responder · Historial guardado':'Sin permiso de envío o WhatsApp desconectado';
+    mode.textContent=ownedElsewhere?'Atención a cargo de '+selected.owner_name:!sendView?'Solo lectura':selected?.bot_mode==='human'&&!selected.owner_id?'Toma la conversación antes de responder':canSend()?'Puedes responder · Historial guardado':'Sin permiso de envío o WhatsApp desconectado';
     deleteConversation.disabled=deletingHistory||sending||!activeRecipient;deleteAllHistory.disabled=deletingHistory||sending||!viewAccount;
     const messages=historyFor===activeRecipient?historyRows:[];
     const fingerprint=JSON.stringify([activeRecipient,messages]);
@@ -480,11 +481,11 @@ JS = r"""
    refreshing=true;
    try{const d=await api('pilot/status');if(panel!==container)return;if(d.access_mode!==accessMode){close();return}
     status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',approval_pending:'Esperando autorización del administrador',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Alertas: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+d.diagnostic:'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
-    const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';resetHistory()}
+    const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory()}
     const nextApproval=d.approval_id||'';if(approvalId!==nextApproval){approvalId=nextApproval;confirmNumber.value='';approvalFeedback.textContent=''}
     candidate=d.pending_account||'';approval.hidden=!approvalId||!candidate;detected.textContent='Cuenta detectada: +'+candidate;confirmLink.disabled=approving||!approvalId;if(!approval.hidden)settings.open=true;
     start.disabled=!d.enabled||!d.runtime_available||d.server_worker;stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];botEnabled=Boolean(d.automatic_replies);
-    if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';resetHistory()}
+    if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
     if(alerts.open&&Date.now()-alertAt>=15000)await loadAlerts();
     connectionChip.textContent=connected?'● Conectado':({qr:'Escanea el QR',approval_pending:'Autorización pendiente',initializing:'Iniciando',error:'Error de conexión',disabled:'Deshabilitado'}[d.connection]||'Desconectado');connectionChip.style.color=connected?'#79f0b3':'#f2b940';

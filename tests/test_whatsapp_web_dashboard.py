@@ -35,3 +35,29 @@ def test_mobile_support_card_is_creation_only_and_checks_existing_account():
     assert "MutationObserver" not in section
     assert "DOMContentLoaded" not in section
     assert "root.querySelector('#createUserBtn')!==create" in section
+
+
+def test_approved_home_uses_real_data_and_existing_inbox():
+    from app.routers import dashboard_email_milestone_patch as home, whatsapp_web_dashboard
+    js=home._js()
+    html=home._html()
+    assert 'phygitalHome185' in js
+    assert '/api/whatsapp-web/pilot/workspace/overview' in js
+    assert 'data-home-count="waiting"' in js
+    assert 'data-home-count="tickets"' in js
+    assert 'phygital:open-inbox' in js and 'phygital:open-inbox' in whatsapp_web_dashboard.JS
+    assert '.home185-columns' in html and '#dashOverview{display:none!important}' in html
+    assert 'selectContact(options.recipient)' in whatsapp_web_dashboard.JS
+
+
+def test_generated_dashboard_javascript_syntax():
+    import shutil
+    import subprocess
+    import pytest
+    from app.routers import dashboard_email_milestone_patch, whatsapp_web_dashboard
+    node=shutil.which('node')
+    if not node:
+        pytest.skip('Node.js not installed')
+    for script in (dashboard_email_milestone_patch._js(),whatsapp_web_dashboard.JS):
+        result=subprocess.run([node,'--check'],input=script,text=True,capture_output=True)
+        assert result.returncode==0,result.stderr

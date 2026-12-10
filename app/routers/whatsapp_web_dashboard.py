@@ -26,7 +26,7 @@ JS = r"""
  }
  function close(){clearInterval(timer);timer=null;observer?.disconnect();observer=null;const old=panel;panel=null;old?.remove();button?.classList.remove('ps-active');button?.removeAttribute('aria-current')}
  function clear(){close();button?.remove();button=null}
- async function open(){
+ async function open(options={}){
   if(panel?.isConnected||accessMode==='off')return;
   const adminView=accessMode==='admin',sendView=adminView||accessMode==='send';
   close();const host=document.getElementById('content');if(!host)return;
@@ -493,7 +493,12 @@ JS = r"""
     qr.style.cssText='width:240px;max-width:100%;align-self:center;background:white;padding:8px';qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');
    }catch(e){connected=false;connectionChip.textContent='Error de conexión';status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;approval.hidden=true;approvalId='';settings.open=true}finally{refreshing=false}
   }
-  await refresh();if(panel===container)timer=setInterval(refresh,3000);
+  await refresh();
+  if(panel===container){
+   if(typeof options.filter==='string'&&Array.from(filter.options).some(o=>o.value===options.filter))filter.value=options.filter;
+   if(typeof options.recipient==='string'&&contacts.some(c=>c.phone===options.recipient))selectContact(options.recipient);
+   updateList();timer=setInterval(refresh,3000);
+  }
  }
  async function verify(){
   if(busy)return;busy=true;
@@ -506,6 +511,10 @@ JS = r"""
   }catch(_){clear()}finally{busy=false}
  }
  document.addEventListener('click',event=>{const nav=event.target.closest?.('.ps-side .nav button');if(panel&&nav&&nav!==button)close()},true);
+ document.addEventListener('phygital:open-inbox',async event=>{
+  if(accessMode==='off')await verify();
+  if(accessMode!=='off')await open(event.detail||{});
+ });
  setInterval(verify,5000);verify();
 })();
 """

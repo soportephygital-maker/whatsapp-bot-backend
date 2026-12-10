@@ -206,6 +206,74 @@ def _html() -> str:
 </style></head>''',
         1,
     )
+    html = html.replace('</head>', '''<style>
+/* UI185 approved layout: preserve original palette and real controls. */
+#app.phygital-role-shell{grid-template-columns:226px minmax(0,1fr)}
+.ps-side{scrollbar-width:thin;scrollbar-color:#21415e #071629}
+.ps-side .nav{gap:4px!important;align-content:start}
+.ps-side .nav:before{content:'OPERACIÓN';font-size:11px;letter-spacing:1.4px;color:#8eacc8;order:-12;padding:15px 10px 7px}
+.ps-side .nav button#navGeneral{order:-10;font-weight:650!important}
+.ps-side .nav button#navHelp{order:7;margin-top:0!important}
+.ps-side .nav button#navUsers{order:12;margin-top:0!important}
+.ps-side .nav button#navAINeural{order:13}
+.ps-side .nav button#navAppearance{order:14}
+.ps-side .nav button#navActivity{order:15}
+.ps-side .nav button#navDiagnostics{order:16}
+.home185-nav-label{display:none;order:11;padding:19px 10px 7px;font-size:11px;letter-spacing:1.4px;color:#8eacc8}
+.ps-side .nav:has(#navUsers:not(.h):not(.ps-permission-hidden),#navAINeural:not(.h):not(.ps-permission-hidden),#navAppearance:not(.h):not(.ps-permission-hidden),#navDiagnostics:not(.h):not(.ps-permission-hidden)) .home185-nav-label{display:block}
+.ps-side .nav button.ps-active{box-shadow:inset 3px 0 #2196ff!important}
+#home185NavBadge{margin-left:auto;background:#f2b940;color:#071629;border-radius:7px;padding:2px 7px;font-size:11px;font-weight:800}
+#home185TopStatus,#home185Bell{display:none}
+.ps-main:has(#phygitalHome185) #home185TopStatus,.ps-main:has(#phygitalHome185) #home185Bell{display:inline-flex;align-items:center;gap:5px}
+.ps-main:has(#phygitalHome185)>.ps-topbar .ps-profile>span{display:none}
+.ps-main:has(#phygitalHome185)>.ps-topbar{gap:14px;margin-bottom:23px;align-items:center;min-height:45px}
+.ps-main:has(#phygitalHome185)>:not(.ps-topbar):not(#content):not(#globalMsg){display:none!important}
+.ps-main:has(#phygitalHome185) #content.card{padding:0!important;margin:0!important;border:0!important;background:transparent!important;box-shadow:none!important;min-height:0}
+#dashOverview{display:none!important}
+#phygitalHome185{color:var(--ps-text,#eef6ff);display:grid;gap:20px;min-width:0}
+.home185-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+#content .home185-kpi,.home185-panel{background:linear-gradient(145deg,#102c48,#0a1e33)!important;border:1px solid #214664!important;border-radius:14px!important;box-shadow:none!important}
+#content .home185-kpi{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:5px;padding:19px 20px;width:100%;margin:0!important;color:#eef6ff;min-height:145px;white-space:normal}
+#content .home185-kpi:hover{border-color:#2196ff!important;filter:brightness(1.08)}
+.home185-kpi .home185-icon{font-size:23px;line-height:1.2}
+.home185-kpi strong{font-size:32px;font-weight:800;line-height:1.1}
+.home185-kpi b{font-size:15px;font-weight:700}
+.home185-kpi small{font-size:12px;color:#9dbad7;margin-top:3px}
+.home185-columns{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(265px,1fr);gap:18px;align-items:stretch}
+.home185-panel{padding:23px;min-height:430px;min-width:0;display:flex;flex-direction:column}
+.home185-panel h2{font-size:21px!important;margin:0 0 15px!important;font-weight:750;line-height:1.3}
+.home185-panel h3{font-size:15px!important;margin:20px 0 14px!important}
+.home185-panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #25415c;padding-bottom:13px}
+.home185-panel-head h2{margin:0!important}
+.home185-pending{white-space:nowrap;font-size:11px;color:#f2b940;background:rgba(242,185,64,.12);padding:7px 9px;border-radius:7px;font-weight:700}
+.home185-request{display:grid;grid-template-columns:44px minmax(0,1fr) auto;align-items:center;gap:15px;border-bottom:1px solid #25415c;padding:18px 0}
+.home185-avatar{height:44px;width:44px;display:grid;place-items:center;border-radius:50%;background:#12385a;color:#a9d5fa;font-size:14px;font-weight:750}
+.home185-request-info{min-width:0;display:grid;gap:5px;overflow-wrap:anywhere}
+.home185-request-info strong{font-size:15px}
+.home185-issue{font-size:14px;color:#e4edf7}
+.home185-request-info small{font-size:12px;color:#8eacc8}
+#content .home185-primary{background:#165bcf!important;border:1px solid #248dff!important;color:#fff!important;width:auto!important;margin:0!important;padding:10px 17px;font-weight:700}
+.home185-primary:hover{filter:brightness(1.13)}
+.home185-service{display:flex;align-items:center;gap:14px;padding:16px 0;border-top:1px solid #25415c}
+.home185-status{font-size:12px;white-space:nowrap;padding:7px 10px;border-radius:8px;font-weight:700;line-height:1.3}
+.home185-status.on{background:rgba(24,199,136,.12);color:#40dfa5}
+.home185-status.off{background:rgba(242,185,64,.10);color:#f2b940}
+.home185-dist{margin:0 0 18px}
+.home185-dist>div:first-child{display:flex;justify-content:space-between;align-items:center;color:#a6c0d9;font-size:13px;margin-bottom:8px}
+.home185-dist b{color:#eef6ff}
+.home185-track{height:7px;background:#173650;border-radius:8px;overflow:hidden}
+.home185-track i{display:block;height:100%;background:linear-gradient(90deg,#1f91ed,#269eff);border-radius:8px}
+.home185-callout{margin-top:auto;background:#102e4a;border:1px solid #1d4263;border-radius:10px;padding:15px;color:#a7c3dd;font-size:13px;line-height:1.6}
+.home185-empty,.home185-muted{color:#9db7d1;font-size:14px;padding:25px 0;line-height:1.5}
+.home185-panel-footer{margin-top:auto;padding-top:15px}
+#content #home185All{background:transparent!important;border:0!important;color:#9dcaff!important;width:auto!important;padding:5px 0!important}
+.home185-footer{display:flex;justify-content:space-between;color:#8eacc8;font-size:12px;gap:12px}
+#home185Bell{background:#102941!important;border:1px solid #25415c!important;color:#eef6ff!important;padding:7px 12px!important;width:auto!important}
+#home185BellCount{color:#f2b940}
+@media(min-width:1300px){.home185-kpi strong{font-size:36px}.home185-panel{min-height:510px}}
+@media(max-width:1050px){.home185-columns{grid-template-columns:1fr}.home185-panel{min-height:300px}.home185-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ps-main:has(#phygitalHome185)>.ps-topbar{flex-wrap:wrap}.home185-panel h2{font-size:19px!important}}
+@media(max-width:820px){#app.phygital-role-shell{grid-template-columns:1fr}.ps-side{height:auto}.ps-main:has(#phygitalHome185)>.ps-topbar{align-items:stretch}.home185-kpis{gap:8px}.home185-panel{padding:16px}.home185-kpi{padding:13px!important}.home185-request{grid-template-columns:36px minmax(0,1fr) auto;gap:8px}.home185-avatar{width:36px;height:36px}.home185-primary{padding:8px!important}}
+</style></head>''', 1)
     return html
 
 
@@ -334,6 +402,109 @@ if(_openChat109){
     return out;
   };
 }
+
+/* UI185: real, compact operations home. No sample metrics. */
+let home185Busy=false,home185Boot=false,home185Rows=[],home185Timer=null;
+const home185Root=()=>document.getElementById('phygitalHome185');
+function home185Nav(id){const b=document.getElementById(id);if(b&&!b.hidden&&!b.classList.contains('h')&&!b.classList.contains('ps-permission-hidden'))b.click()}
+function home185Inbox(filter='Todas',recipient=''){document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
+function home185FormatAge(at){if(!at)return 'Hora no disponible';const min=Math.max(0,Math.floor((Date.now()/1000-at)/60));return min<1?'Ahora':min<60?'Hace '+min+' min':min<1440?'Hace '+Math.floor(min/60)+' h':'Hace '+Math.floor(min/1440)+' d'}
+function home185List(){
+ const root=home185Root();if(!root)return;
+ const q=String(document.getElementById('psSearch')?.value||'').trim().toLowerCase();
+ const rows=home185Rows.filter(r=>[r.name,r.company,r.store,r.ticket,r.issue,r.recipient].join(' ').toLowerCase().includes(q));
+ const host=root.querySelector('#home185Requests');host.replaceChildren();
+ if(!rows.length){const empty=document.createElement('div');empty.className='home185-empty';empty.textContent=q?'No hay solicitudes que coincidan con tu búsqueda.':'No hay solicitudes de asesor pendientes.';host.append(empty);return}
+ for(const r of rows){
+  const item=document.createElement('article');item.className='home185-request';
+  const avatar=document.createElement('span');avatar.className='home185-avatar';avatar.textContent=String(r.name||r.company||'SM').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+  const info=document.createElement('div');info.className='home185-request-info';
+  const name=document.createElement('strong');name.textContent=r.company+' · '+r.store;
+  const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
+  const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
+  info.append(name,issue,meta);
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.onclick=()=>home185Inbox('Todas',r.recipient);
+  item.append(avatar,info,button);host.append(item);
+ }
+}
+function home185Service(id,on,yes,no){const node=document.getElementById(id);if(node){node.textContent='● '+(on?yes:no);node.className='home185-status '+(on?'on':'off')}}
+async function refreshHome185(){
+ const root=home185Root(),token=localStorage.getItem(TK);
+ if(!root||!token||home185Busy)return;
+ home185Busy=true;
+ try{
+  const d=await api('/api/whatsapp-web/pilot/workspace/overview');
+  if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
+  for(const key of ['waiting','human','auto','tickets'])root.querySelector('[data-home-count="'+key+'"]').textContent=Number(d[key]||0);
+  root.querySelector('#home185Pending').textContent=Number(d.waiting||0)+' pendientes';
+  home185Service('home185WA',d.connected,'Conectado','Desconectado');
+  home185Service('home185Bot',d.bot_enabled,'Activo','Desactivado');
+  home185Service('home185TopStatus',d.connected,'WhatsApp conectado','WhatsApp desconectado');
+  const badge=document.getElementById('home185BellCount');if(badge)badge.textContent=Number(d.waiting||0);
+  const navBadge=document.getElementById('home185NavBadge');if(navBadge)navBadge.textContent=Number(d.waiting||0);
+  home185Rows=Array.isArray(d.pending)?d.pending:[];
+  home185List();
+  const dist=root.querySelector('#home185Distribution');dist.replaceChildren();
+  const items=Array.isArray(d.distribution)?d.distribution:[];
+  const max=Math.max(1,items.reduce((total,x)=>total+Number(x.count||0),0));
+  if(!items.length){const msg=document.createElement('p');msg.className='home185-muted';msg.textContent='No hay tickets abiertos.';dist.append(msg)}
+  for(const row of items){const line=document.createElement('div');line.className='home185-dist';const label=document.createElement('div');const title=document.createElement('span');title.textContent=row.company;const count=document.createElement('b');count.textContent=Number(row.count||0);label.append(title,count);const track=document.createElement('div');track.className='home185-track';const fill=document.createElement('i');fill.style.width=Math.min(100,Math.max(0,Number(row.count||0)*100/max))+'%';track.append(fill);line.append(label,track);dist.append(line)}
+  root.querySelector('#home185Error').textContent='';
+ }catch(e){
+  if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
+  home185Rows=[];for(const n of root.querySelectorAll('[data-home-count]'))n.textContent='—';
+  root.querySelector('#home185Pending').textContent='Sin datos';
+  root.querySelector('#home185Requests').textContent='La bandeja compartida no está disponible para esta sesión. Puedes consultar las solicitudes desde el menú, según tus permisos.';
+  root.querySelector('#home185Distribution').replaceChildren();
+  for(const id of ['home185WA','home185Bot','home185TopStatus']){const n=document.getElementById(id);if(n){n.textContent='● Sin verificar';n.className='home185-status off'}}
+  for(const id of ['home185BellCount','home185NavBadge']){const n=document.getElementById(id);if(n)n.textContent='—'}
+  root.querySelector('#home185Error').textContent='No fue posible consultar el resumen de la bandeja.';
+ }finally{home185Busy=false}
+}
+function installHome185Chrome(){
+ const nav=document.querySelector('.ps-side .nav'),general=document.getElementById('navGeneral');
+ if(general&&general.dataset.home185!=='1'){general.dataset.home185='1';general.innerHTML='<span>⚑</span><span>Inicio</span>';general.onclick=()=>renderGeneralDashboard()}
+ const help=document.getElementById('navHelp');if(help&&help.textContent.includes('Inicio / Solicitudes'))help.innerHTML='<span>⚑</span><span>Solicitudes</span>';
+ if(nav&&!nav.querySelector('#home185AdminLabel')){const label=document.createElement('div');label.id='home185AdminLabel';label.className='home185-nav-label';label.textContent='ADMINISTRACIÓN';nav.append(label)}
+ const inbox=document.getElementById('navWhatsAppPilot');
+ if(inbox&&!document.getElementById('home185NavBadge')){const badge=document.createElement('span');badge.id='home185NavBadge';badge.textContent='—';inbox.append(badge)}
+ const top=document.querySelector('.ps-topbar');
+ if(top&&!document.getElementById('home185TopStatus')){
+  const status=document.createElement('span');status.id='home185TopStatus';status.className='home185-status off';status.textContent='● Consultando conexión';
+  const bell=document.createElement('button');bell.type='button';bell.id='home185Bell';bell.innerHTML='🔔 <b id="home185BellCount">—</b>';bell.title='Solicitudes pendientes';bell.onclick=()=>home185Inbox('Esperando asesor');
+  const profile=top.querySelector('.ps-profile');top.insertBefore(status,profile);top.insertBefore(bell,profile);
+ }
+ const search=document.getElementById('psSearch');
+ if(search&&!search.dataset.home185){search.dataset.home185='1';search.addEventListener('input',home185List)}
+ if(search)search.placeholder=home185Root()?'🔎 Buscar solicitud, tienda o contacto...':'🔎 Buscar en la vista actual...';
+}
+renderGeneralDashboard=async function(){
+ if(typeof LIVE_VIEW!=='undefined')LIVE_VIEW='general';if(typeof LIVE_CHAT_ID!=='undefined')LIVE_CHAT_ID=null;
+ try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
+ const content=document.getElementById('content');if(!content)return;
+ err('');
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-185</span></div></section>';
+ const root=home185Root();
+ root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
+ root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
+ root.querySelector('#home185All').onclick=()=>home185Inbox();
+ home185Rows=[];installHome185Chrome();markDashboardNavActive('navGeneral');
+ const search=document.getElementById('psSearch');if(search)search.value='';
+ window.scrollTo({top:0});await refreshHome185();
+};
+const _home185Decorate=typeof decorateDashboardView==='function'?decorateDashboardView:null;
+if(_home185Decorate){decorateDashboardView=function(){if(!home185Root())_home185Decorate();document.getElementById('dashOverview')?.remove();installHome185Chrome()}}
+const _home185Help=help;
+help=async function(...args){if(home185Boot)return renderGeneralDashboard();return _home185Help(...args)};
+const _home185Show=show;
+show=async function(...args){home185Boot=true;try{const out=await _home185Show(...args);if(!home185Root()&&(!LIVE_VIEW||LIVE_VIEW==='help'||LIVE_VIEW==='general'))await renderGeneralDashboard();installHome185Chrome();return out}finally{home185Boot=false}};
+document.addEventListener('DOMContentLoaded',()=>{
+ const content=document.getElementById('content'),nav=document.querySelector('#app');
+ if(content)new MutationObserver(()=>installHome185Chrome()).observe(content,{childList:true});
+ if(nav)new MutationObserver(()=>installHome185Chrome()).observe(nav,{childList:true,subtree:true});
+ home185Timer=setInterval(()=>{if(home185Root())refreshHome185()},10000);
+});
+
 '''
     marker='\n})();'
     if marker in js:

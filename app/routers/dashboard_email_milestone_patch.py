@@ -341,6 +341,19 @@ def _html() -> str:
 .ps-main:has(#history192) #content.card{background:transparent!important;border:0!important;padding:0!important;box-shadow:none!important}
 #history192{display:grid;gap:14px;color:var(--ps-text,#edf6ff)}#history192 h2{margin:0!important;font-size:24px!important}#history192>input{max-width:620px}
 .history192-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:17px}
+#tickets193Workspace{display:grid;gap:17px;margin-top:14px}
+#tickets193Workspace .history192-card{display:grid;gap:17px;text-align:left!important;padding:20px!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;border:1px solid #295171!important;border-radius:15px!important;color:#edf6ff!important;width:100%!important;margin:0!important;min-width:0}
+#tickets193Workspace .history192-card:hover{border-color:#2196ff!important}
+#tickets193Workspace [hidden]{display:none!important}
+.tickets193-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr));gap:17px;align-items:stretch}
+.tickets193-grid>[data-ticket-id]{display:flex!important;flex-direction:column;gap:10px;min-width:0;overflow-wrap:anywhere;padding:20px!important;margin:0!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;border:1px solid #295171!important;border-radius:15px!important}
+.tickets193-grid>[data-ticket-id] .toolbar{display:flex;flex-wrap:wrap;gap:8px}
+.tickets193-grid>[data-ticket-id] .toolbar button{width:auto!important;flex:0 1 auto;max-width:100%;white-space:normal}
+.tickets193-grid>[data-ticket-id] .ticket-status-card{margin:0!important;min-width:0}
+.tickets193-grid>[data-ticket-id] input,.tickets193-grid>[data-ticket-id] select,.tickets193-grid>[data-ticket-id] textarea{min-width:0;max-width:100%}
+.tickets193-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.tickets193-head button{width:auto!important}
+#content:has(#tickets193Workspace) #dashOverview{display:none!important}
+
 #history192 .history192-card{display:grid;gap:17px;text-align:left!important;padding:20px!important;background:linear-gradient(140deg,#122f49,#0c2237)!important;border:1px solid #295171!important;border-radius:15px!important;min-width:0;width:100%!important;margin:0!important;color:#edf6ff!important}
 #history192 .history192-card:hover{border-color:#2196ff!important;filter:brightness(1.08)}
 .history192-head{display:flex;gap:13px;align-items:center}.history192-logo{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;font-size:20px;font-weight:800;color:white;flex-shrink:0}
@@ -836,6 +849,67 @@ function case192Photo(root,photo,box,id){
   }catch(e){if(holder.isConnected){status.textContent='Imagen no disponible';const retry=case191Node('button','','Reintentar');retry.type='button';retry.onclick=()=>{retry.remove();status.textContent='Cargando fotografía…';load()};holder.append(retry)}}
  }
  queueMicrotask(load);return holder
+}
+
+
+/* UI193: apply company cards to the actual Tickets navigation, preserve all original ticket controls. */
+let tickets193Selection=null,tickets193Generation=0;
+const tickets193Original=typeof ticketsView==='function'?ticketsView:null;
+if(tickets193Original){
+ ticketsView=async function(...args){
+  const generation=++tickets193Generation,token=localStorage.getItem(TK);
+  const result=await tickets193Original(...args);
+  const host=$('content');if(!host||generation!==tickets193Generation||token!==localStorage.getItem(TK)||LIVE_VIEW!=='tickets')return result;
+  const candidates=[...host.querySelectorAll('[data-ticket-id]')],rows=candidates.filter(n=>!candidates.some(p=>p!==n&&p.contains(n)));
+  if(!rows.length)return result;
+  // Only regroup tickets already rendered and authorized by the existing view.
+  let data;try{data=await api('/api/tickets')}catch(_){return result}
+  if(generation!==tickets193Generation||token!==localStorage.getItem(TK)||LIVE_VIEW!=='tickets'||!rows.every(n=>n.isConnected&&host.contains(n)))return result;
+  if(!Array.isArray(data))return result;
+  const records=new Map(data.map(t=>[String(t.id),t]));
+  const entries=rows.map(row=>({row,record:records.get(String(row.dataset.ticketId))}));
+  if(entries.some(e=>!e.record))return result;
+  const groups=new Map();
+  for(const entry of entries){
+   const t=entry.record,key=String(t.company_id??'unassigned');
+   if(!groups.has(key))groups.set(key,{key,name:t.company_name||'Sin empresa',total:0,open:0,closed:0,entries:[]});
+   const g=groups.get(key);g.entries.push(entry);g.total++;if(t.status==='closed')g.closed++;else g.open++;
+  }
+  const all={key:'all',name:'Todos los tickets',total:entries.length,open:0,closed:0,entries};
+  for(const g of groups.values()){all.open+=g.open;all.closed+=g.closed}
+  const choices=[...groups.values(),all];
+  const root=case191Node('section','tickets193-workspace');root.id='tickets193Workspace';
+  const title=case191Node('div','tickets193-head'),back=case191Node('button','','← Empresas'),heading=case191Node('h2','','Tickets por empresa');
+  back.type='button';title.append(back,heading);
+  const search=case191Node('input');search.placeholder='Buscar empresa…';search.setAttribute('aria-label','Buscar tickets o empresas');
+  const companies=case191Node('div','history192-grid'),grid=case191Node('div','tickets193-grid');
+  root.append(title,search,companies,grid);
+  // Insert in the original list location: keep refresh, title, filters, and other controls intact.
+  rows[0].parentNode.insertBefore(root,rows[0]);for(const {row} of entries)grid.append(row);
+  function draw(){
+   const chosen=choices.find(c=>c.key===tickets193Selection),q=search.value.trim().toLowerCase();
+   back.hidden=!chosen;companies.hidden=!!chosen;grid.hidden=!chosen;
+   heading.textContent=chosen?chosen.name+' · Tickets':'Tickets por empresa';
+   search.placeholder=chosen?'Buscar ticket, tienda o estado…':'Buscar empresa…';
+   if(chosen){
+    const active=new Set(chosen.entries);
+    for(const e of entries){const t=e.record;e.row.hidden=!active.has(e)||!([t.code,t.company_name,t.store_name,t.status,t.subject,t.description,e.row.textContent].join(' ').toLowerCase().includes(q))}
+   }else{
+    companies.replaceChildren();
+    for(const g of choices){
+     if(!g.name.toLowerCase().includes(q))continue;
+     const card=history192Card(g,()=>{tickets193Selection=g.key;search.value='';draw()});
+     const label=card.querySelector('.history192-label small');if(label)label.textContent=g.total+' tickets';
+     const link=card.querySelector('.history192-link');if(link)link.textContent='Ver tickets →';
+     companies.append(card);
+    }
+    if(!companies.children.length)companies.append(case191Node('p','case191-muted','No hay empresas coincidentes.'));
+   }
+  }
+  back.onclick=()=>{tickets193Selection=null;search.value='';draw()};search.oninput=draw;
+  if(typeof psPermissionSweep==='function')psPermissionSweep();
+  draw();return result;
+ };
 }
 
 '''

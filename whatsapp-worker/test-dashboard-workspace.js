@@ -62,6 +62,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
   assert(layout.classList.contains('wa190-no-details'));
   root.querySelector('[aria-label="Mostrar u ocultar datos del cliente"]').click();
   assert(!layout.classList.contains('wa190-no-details'));
+  await tick();await tick();
   console.log('Workspace UI190: layout, claim, draft, live message reuse and details toggle passed');
  }finally{w.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

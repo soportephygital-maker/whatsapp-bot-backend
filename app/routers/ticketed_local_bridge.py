@@ -1203,6 +1203,24 @@ def ticketed_local_inbound(
         db.commit()
         return result
 
+    # Adaptive support is advisory only, after identity/store and protected flows.
+    if store and conversation.status == 'open' and pre_state and current_inbound and effective_data.can_reply:
+        from ..services import adaptive_support
+        try:
+            guidance = adaptive_support.guide(
+                db, tree=tree, company_id=company.id, conversation_id=conversation.id,
+                state=pre_state, current_state=conversation.state, text=effective_data.text,
+                action=action_base, existing_reply=result.get('reply_text') or '',
+            )
+        except Exception:
+            guidance = None
+        if guidance:
+            conversation.state = guidance.state
+            _set_reply(db, result, guidance.reply, effective_data, conversation=conversation, company=company, store=store)
+            result['action'] = 'ai_guided_reply'
+            result['ai_source'] = guidance.source
+            db.add(AuditLog(username=operator.username, action='ai_guided_reply', entity='conversation',
+                            entity_id=str(conversation.id), details={'source':guidance.source,'confidence':guidance.confidence,'state':guidance.state}))
     result['company_identified'] = True
     action_base, action_detail = _action_parts(result.get('action'))
     reopen = action_base == 'ticket_open'

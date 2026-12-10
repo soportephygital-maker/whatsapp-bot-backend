@@ -71,3 +71,16 @@ def test_permission_matrix_is_admin_only_and_uses_existing_grants():
     assert '/api/whatsapp-web/pilot/workspace/users/' in js
     assert 'perm189WhatsApp' in js and 'perm189Details' in js
     assert 'home189InboxAccess' in js
+
+
+def test_case_chat_reuses_original_actions_and_scoped_history():
+    from app.routers import dashboard_email_milestone_patch as ui, whatsapp_web_dashboard
+    js=ui._js()
+    assert 'case191Workspace' in js and 'await _case191OpenChat(id)' in js
+    assert 'composer.append(input,send)' in js
+    assert 'tools.append(node)' in js
+    assert "api('/api/conversaciones/'+id+'/mensajes')" in js
+    assert 'case191Current(id,box)' in js
+    assert '.case191-layout' in ui._html()
+    assert 'header,summary,tabs,layout,settings' in whatsapp_web_dashboard.JS
+    assert 'flex-wrap:wrap;overflow:visible!important' in whatsapp_web_dashboard.JS

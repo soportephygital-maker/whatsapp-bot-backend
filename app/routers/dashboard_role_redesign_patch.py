@@ -45,6 +45,26 @@ body:before,body:after{opacity:.28}
 @media(max-width:1200px){#stats{grid-template-columns:repeat(3,minmax(145px,1fr))!important}}
 @media(max-width:820px){#app.phygital-role-shell{grid-template-columns:1fr}.ps-side{position:relative;height:auto}.ps-side .nav{grid-template-columns:repeat(2,minmax(0,1fr))}.ps-side-footer{margin-top:12px}.ps-main{padding:14px}.ps-topbar{align-items:stretch;flex-direction:column}.ps-search{max-width:none}.ps-profile{justify-content:flex-end}#stats{grid-template-columns:repeat(2,minmax(130px,1fr))!important}.ps-hero{align-items:flex-start;flex-direction:column}.ps-tagline{text-align:left}}
 @media(max-width:520px){.ps-side .nav{grid-template-columns:1fr}#stats{grid-template-columns:1fr!important}.ps-profile{justify-content:flex-start;white-space:normal}}
+/* UI 184: original palette, reduced visual noise; no changes to permissions. */
+.ps-side{box-sizing:border-box;overflow-y:auto;scrollbar-width:thin}
+.ps-side .nav button{display:flex;align-items:center;gap:8px;min-height:40px;font-size:13px}
+.ps-side .nav button.h,.ps-side .nav button.ps-permission-hidden{display:none!important}
+.ps-side .nav button#navHelp{order:0}
+.ps-side .nav button#navWhatsAppPilot{order:1}
+.ps-side .nav button#navTickets{order:2}
+.ps-side .nav button#navConv{order:3}
+.ps-side .nav button#navContacts{order:4}
+.ps-side .nav button#navCompanies{order:5}
+.ps-side .nav button#navReports{order:6}
+.ps-side .nav button#navUsers{order:7;margin-top:10px!important}
+.ps-side .nav button#navAppearance{order:8}
+.ps-side .nav button#navActivity{order:9}
+.ps-side .nav button#navDiagnostics{order:10}
+.ps-side .nav button#logoutBtn{order:99}
+.ps-main:has(#phygitalWhatsAppWorkspace) #stats,.ps-main:has(#phygitalWhatsAppWorkspace) .ps-hero,.ps-main:has(#phygitalWhatsAppWorkspace) .ps-permission-banner{display:none!important}
+.ps-main:has(#phygitalWhatsAppWorkspace) #content.card{margin-top:0!important}
+.ps-main:has(#phygitalWhatsAppWorkspace) #psSearch{visibility:hidden}
+@media(max-width:820px){.ps-side{height:auto}.ps-main:has(#phygitalWhatsAppWorkspace) #psSearch{display:none}}
 </style></head>''')
     return html
 
@@ -53,7 +73,7 @@ def _js() -> str:
     js = base_js()
     patch = r'''
 const PS_NAV_META={
-  navHelp:['⚑','Solicitudes'],navConv:['💬','Conversaciones'],navContacts:['👥','Contactos'],navCompanies:['🏬','Empresas'],
+  navHelp:['⚑','Inicio / Solicitudes'],navConv:['💬','Historial de conversaciones'],navContacts:['👥','Contactos'],navCompanies:['🏬','Empresas'],
   navTickets:['🎫','Tickets'],navReports:['📊','Reportes'],navActivity:['◷','Actividad'],navAppearance:['🎨','Apariencia'],navUsers:['⚙','Usuarios y permisos']
 };
 function psAccessRoleLabel(){
@@ -81,7 +101,7 @@ function psInstallShell(){
   const footer=document.createElement('div');footer.className='ps-side-footer';footer.innerHTML='<div id="psRoleChip" class="ps-role-chip"></div><div id="psScope" class="ps-scope"></div>';side.appendChild(footer);
   const main=document.createElement('main');main.className='ps-main';
   const top=document.createElement('div');top.className='ps-topbar';top.innerHTML='<input id="psSearch" class="ps-search" placeholder="🔎 Buscar en la vista actual..."><div class="ps-profile"><span>🔔</span><span>❔</span><div class="ps-avatar">P</div><div><b id="psUsername">Usuario</b><div id="psRoleTitle" class="ps-role-title"></div></div></div>';
-  const hero=document.createElement('div');hero.className='ps-hero';hero.innerHTML='<div><h1>Dashboard de soporte</h1><p>Monitorea solicitudes, conversaciones, tickets, tiendas y rendimiento operativo.</p></div><div class="ps-tagline">Tu red de soporte, más clara y rápida cada día</div>';
+  const hero=document.createElement('div');hero.className='ps-hero';hero.innerHTML='<div><h1>Centro de atención</h1><p>Revisa solicitudes pendientes, conversaciones y tickets de soporte.</p></div><div class="ps-tagline">Phygital · Operación diaria</div>';
   const banner=document.createElement('div');banner.id='psPermissionBanner';banner.className='ps-permission-banner';
   main.appendChild(top);main.appendChild(hero);main.appendChild(banner);children.forEach(x=>main.appendChild(x));app.appendChild(side);app.appendChild(main);
   const originalTitle=main.querySelector(':scope > h1');if(originalTitle)originalTitle.classList.add('h');

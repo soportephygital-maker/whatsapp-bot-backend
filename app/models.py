@@ -282,6 +282,15 @@ class WhatsAppPilotMessage(Base):
     at: Mapped[float] = mapped_column(Float)
 
 
+class WhatsAppWebPhoto(Base):
+    """Private image bytes, separate from lightweight message history."""
+    __tablename__ = 'whatsapp_web_photos'
+    message_id: Mapped[int] = mapped_column(ForeignKey('whatsapp_pilot_messages.id', ondelete='CASCADE'), primary_key=True)
+    content_type: Mapped[str] = mapped_column(String(40))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
 class WhatsAppPilotAccount(Base):
     """Last explicitly approved account; does not authorize a new worker session."""
     __tablename__ = 'whatsapp_pilot_account'

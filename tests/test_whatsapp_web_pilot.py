@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import Conversation, ConversationChannel, SupportTicket, SupportTicketReference, HelpRequest, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company, Store, WhatsAppWebThread
+from app.models import WhatsAppWebPhoto, Conversation, ConversationChannel, SupportTicket, SupportTicketReference, HelpRequest, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company, Store, WhatsAppWebThread
 
 actual_directory = p._directory
 
@@ -11,6 +11,7 @@ actual_directory = p._directory
 def isolated_history(monkeypatch):
     engine = create_engine('sqlite:///:memory:')
     WhatsAppPilotMessage.__table__.create(engine)
+    WhatsAppWebPhoto.__table__.create(engine)
     WhatsAppPilotAccount.__table__.create(engine)
     WhatsAppPilotAlert.__table__.create(engine)
     WhatsAppWebThread.__table__.create(engine)
@@ -486,5 +487,76 @@ def test_advisor_claim_transfer_and_internal_notes(monkeypatch):
         p.set_bot_mode(p.WebBotMode(account=account,recipient=recipient,mode="closed"),second)
         assert not p.workspace_case(account,recipient,admin)["owner_id"]
         assert p.workspace_case(account,recipient,admin)["notes"][0]["text"]=="Nota privada"
+    finally:
+        p.stop(None)
+
+
+def test_photo_received_in_auto_timed_human_and_closed_modes(monkeypatch):
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    account="525550000000"
+    recipient="525550000001"
+    output=BytesIO()
+    Image.new("RGB",(32,32),"blue").save(output,format="PNG")
+    encoded=base64.b64encode(output.getvalue()).decode()
+    with p.SessionLocal() as db:
+        admin=User(username="admin",password_hash="test",role="admin",is_active=True)
+        reader=User(username="reader",password_hash="test",role="lector",is_active=True)
+        company=Company(company_key="photo-test",name="Empresa de prueba")
+        db.add_all([admin,reader,company]);db.flush()
+        db.add(Store(company_id=company.id,name="Sucursal"))
+        company_id=company.id
+        db.commit()
+        for u in (admin,reader):
+            db.refresh(u);db.expunge(u)
+    monkeypatch.setattr(p.web_bot,"run_tree",lambda *args: pytest.fail("Photo must not advance tree"))
+    p.start(None)
+    try:
+        confirm_account(account)
+        p.set_bot_config(p.WebBotConfig(account=account,enabled=True,company_ids=[company_id]),None)
+        for index,mode in enumerate(("auto","timed","human","closed")):
+            with p.SessionLocal() as db:
+                t=p.web_bot.new_thread(db,account,recipient,origin="inbound",now=p.time.time())
+                t.mode=mode
+                if mode=="timed":t.pause_until=p.time.time()+3600
+                db.commit()
+            data=p.Inbound(provider_id="photo"+str(index),sender=recipient,text="Pantalla",is_photo=True,photo_b64=encoded)
+            assert p.inbound(data,None)["photo_saved"]
+            assert p.inbound(data,None)["duplicate"]
+            with p.SessionLocal() as db:
+                assert p.web_bot.thread(db,account,recipient).mode==("auto" if mode=="closed" else mode)
+        rows=p.history(recipient,0,None)["messages"]
+        assert len(rows)==4 and all(x["photo"]["content_type"]=="image/jpeg" for x in rows)
+        assert all("Pantalla" in x["text"] for x in rows)
+        cursor=rows[0]["cursor"]
+        result=p.workspace_photo(cursor,account,recipient,admin)
+        assert result.media_type=="image/jpeg"
+        assert result.body.startswith(b"\xff\xd8")
+        assert result.headers["cache-control"]=="private, no-store"
+        with pytest.raises(HTTPException) as exc:
+            p.workspace_photo(cursor,account,recipient,reader)
+        assert exc.value.status_code==403
+        with pytest.raises(HTTPException) as exc:
+            p.workspace_photo(cursor,account,"525550000002",admin)
+        assert exc.value.status_code==404
+        failed=p.Inbound(provider_id="badphoto",sender=recipient,is_photo=True,photo_b64="not valid base64")
+        assert not p.inbound(failed,None)["photo_saved"]
+        last=p.history(recipient,0,None)["messages"][-1]
+        assert not last["photo"] and "No se pudo recuperar" in last["text"]
+        unknown=p.Inbound(provider_id="first-photo",sender="525550000009",is_photo=True,photo_b64=encoded)
+        assert p.inbound(unknown,None)["photo_saved"]
+        assert p.history("525550000009",0,None)["messages"][0]["photo"]
+        assert p.poll(None)["job"] is None
+        p.delete_history(p.HistoryDeletion(account=account,recipient=recipient,cursor=cursor,confirmation="ELIMINAR"),None)
+        with p.SessionLocal() as db:
+            assert db.get(WhatsAppWebPhoto,cursor) is None
+            assert db.query(WhatsAppWebPhoto).count()==4
     finally:
         p.stop(None)

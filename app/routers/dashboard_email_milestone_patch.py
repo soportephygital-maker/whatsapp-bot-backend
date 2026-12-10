@@ -337,7 +337,7 @@ def _html() -> str:
 </style></head>''', 1)
     html = html.replace('</head>', '<style id="ui192Visual">.ui192-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:16px;margin:18px 0}.ui192-card{display:flex!important;flex-direction:column;align-items:flex-start;gap:9px;min-height:210px;padding:20px!important;border-radius:15px!important;text-align:left;background:linear-gradient(145deg,#12334f,#0a2036)!important}.ui192-card[hidden],.ui192-record[hidden]{display:none!important}.ui192-avatar{display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:#194b76;color:#e3f4ff;font-weight:750}.ui192-card strong{font-size:20px}.ui192-count{font-size:32px;color:#8ed1ff;font-weight:750}.ui192-link{margin-top:auto;color:#87cfff}.ui192-list{display:grid;gap:10px;margin-top:14px}.ui192-record{padding:14px!important;border:1px solid #28516f;border-radius:12px;background:#0a2239!important}.ui192-record button,.ui192-history>button,.ui192-media button{width:auto!important}.ui192-media{margin:8px 0;color:#b8d1e4}.ui192-media img{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px;cursor:pointer}.ui192-media button{font-size:12px;margin-top:5px!important}</style></head>')
     html = re.sub(r'UI \d{4}\.\d{2}\.\d{2}-\d+', f'UI {UI_VERSION}', html)
-    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}-visual', html)
+    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}-option1', html)
     return html
 
 
@@ -715,14 +715,13 @@ liveChat=async function(){
 
 
 /* UI192 visual only: retain the existing routes, case controls and three-panel chat. */
-const ui192OldConv=conv,ui192OldOpen=openChat,ui192OldLive=liveChat;
-let ui192Company=null,ui192Request=0,ui192PhotoBusy=false;
+const ui192OldOpen=openChat,ui192OldLive=liveChat;
+let ui192Request=0,ui192PhotoBusy=false;
 function ui192Node(tag,cls,text){return case191Node(tag,cls,text)}
 function ui192Current(request,token){return request===ui192Request&&LIVE_VIEW==='conv'&&token===localStorage.getItem(TK)}
 conv=async function(companyId=null){
  if(!psHas('view_conversations'))return err('No tienes permiso para consultar conversaciones.');
  const request=++ui192Request,token=localStorage.getItem(TK),host=$('content');
- ui192Company=companyId==null?null:Number(companyId);
  LIVE_VIEW='conv';LIVE_CHAT_ID=null;err('');
  if(typeof rememberDashboardView==='function')rememberDashboardView('conv');
  if(typeof markDashboardNavActive==='function')markDashboardNavActive('navConv');
@@ -733,6 +732,15 @@ conv=async function(companyId=null){
   const visible=companies.filter(c=>c.activa!==false&&(psIsSuperAdmin()||allowed===null||Array.isArray(allowed)&&allowed.map(Number).includes(Number(c.id))));
   if(companyId!=null&&!visible.some(c=>Number(c.id)===Number(companyId)))throw Error('Empresa no disponible.');
   const rows=await api('/api/conversaciones'+(companyId==null?'':'?company_id='+encodeURIComponent(companyId)));if(!ui192Current(request,token))return;
+  if(companyId!=null){
+   const scoped=rows.filter(r=>Number(r.company_id)===Number(companyId));
+   if(scoped.length){
+    // Enter the existing WhatsApp-style case workspace directly, with the most recent case selected.
+    const first=scoped.slice().sort((a,b)=>(Date.parse(b.updated_at)||0)-(Date.parse(a.updated_at)||0)||Number(b.id)-Number(a.id))[0];
+    if(ui192Current(request,token))await openChat(Number(first.id));
+    return;
+   }
+  }
   const root=ui192Node('section','ui192-history');root.id='ui192History';
   const search=ui192Node('input');search.placeholder=companyId==null?'Buscar empresa…':'Buscar contacto o conversación…';search.setAttribute('aria-label',search.placeholder);
   if(companyId==null){
@@ -747,27 +755,28 @@ conv=async function(companyId=null){
    if(!visible.length)grid.append(ui192Node('p','muted','No hay empresas disponibles.'));
    search.oninput=()=>{for(const card of grid.querySelectorAll('[data-search]'))card.hidden=!card.dataset.search.includes(search.value.trim().toLowerCase())};
   }else{
-   // Reuse the legacy list and move its original live controls, not copies.
-   await ui192OldConv(companyId);if(!ui192Current(request,token))return;
-   const existing=new Map([...host.querySelectorAll('.row[data-conv]')].map(n=>[Number(n.dataset.conv),n]));
    const company=visible.find(c=>Number(c.id)===Number(companyId)),back=ui192Node('button','','← Todas las empresas');back.type='button';back.onclick=()=>conv();
-   root.append(back,ui192Node('h2','',company.nombre+' · Historial'),search);
-   const list=ui192Node('div','ui192-list');root.append(list);
-   for(const row of rows.filter(r=>Number(r.company_id)===Number(companyId))){
-    const node=existing.get(Number(row.id))||ui192Node('div','row');
-    node.classList.add('ui192-record');node.dataset.conv=String(row.id);
-    if(!existing.has(Number(row.id))){
-     const info=ui192Node('div','');info.append(ui192Node('strong','',row.customer_name||row.contact_name||case191Number(row)||row.wa_user_id||'Conversación #'+row.id),ui192Node('div','muted',row.status==='closed'?'Finalizada':String(row.status||'Sin estado')));
-     const open=ui192Node('button','','Abrir chat');open.type='button';open.onclick=()=>openChat(Number(row.id));node.append(info,open);
-    }
-    node.dataset.search=[node.textContent,row.wa_user_id,row.id,row.status].join(' ').toLowerCase();list.append(node);
-   }
-   if(!list.children.length)list.append(ui192Node('p','muted','No hay conversaciones registradas.'));
-   search.oninput=()=>{for(const node of list.querySelectorAll('[data-search]'))node.hidden=!node.dataset.search.includes(search.value.trim().toLowerCase())};
+   root.append(back,ui192Node('h2','',company.nombre+' · Historial'),ui192Node('p','muted','Esta empresa aún no tiene conversaciones registradas.'));
   }
   if(ui192Current(request,token)){host.replaceChildren(root);if(typeof psPermissionSweep==='function')psPermissionSweep()}
  }catch(e){if(ui192Current(request,token))host.replaceChildren(ui192Node('p','muted',e.message))}
 };
+// Keep the original three panels and case actions; scope only the contact list.
+const ui192Arrange=case191Arrange;
+case191Arrange=function(root,id,box,record,rows){
+ const companyId=record?.company_id;
+ const visible=companyId==null?rows.filter(r=>Number(r.id)===Number(id)):rows.filter(r=>Number(r.company_id)===Number(companyId));
+ ui192Arrange(root,id,box,record,visible);
+ if(root.isConnected){
+  const title=root.querySelector('.case191-left-head h3');
+  if(title)title.textContent=record?.company_name||'Conversaciones';
+  const back=$('backChats');if(back){back.title='Volver a las empresas';back.setAttribute('aria-label',back.title);back.onclick=()=>conv()}
+  const top=root.querySelector('.case191-top span');if(top)top.textContent=(record?.company_name||'Historial autorizado')+' · '+visible.length+' conversaciones';
+ }
+};
+// The search uses the actual conversation and ticket fields, never invented customer names.
+const ui192Name=case191Name;
+case191Name=function(row){return row?.customer_name||row?.contact_name||case191Number(row)||row?.wa_user_id||ui192Name(row)};
 function ui192Bind(){const b=$('navConv');if(b)b.onclick=()=>conv()}
 document.addEventListener('DOMContentLoaded',ui192Bind);
 async function ui192Photos(){
@@ -803,7 +812,7 @@ async function ui192Photos(){
  }catch(_){}finally{ui192PhotoBusy=false}
 }
 openChat=async function(id){await ui192OldOpen(id);const root=$('case191Workspace');if(root&&Number(root.dataset.conversation)===Number(id)){
- const back=$('backChats');if(back&&ui192Company!==null)back.onclick=()=>conv(ui192Company);
+ const back=$('backChats');if(back)back.onclick=()=>conv();
  await liveChat();
 }};
 liveChat=async function(){await ui192OldLive();await ui192Photos()};

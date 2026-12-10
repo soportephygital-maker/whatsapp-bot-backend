@@ -535,7 +535,7 @@ JS = r"""
   showDetails.onclick=()=>setDetails(!detailsOpen);caseClose.onclick=()=>setDetails(false);
   settings.open=false;header.classList.add('wa190-header');showDetails.setAttribute('aria-expanded','true');
   const subtitle=el('small','WhatsApp Business · Centro de soporte');subtitle.className='wa190-subtitle';heading.append(subtitle);
-  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-192'));container.append(foot);
+  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-193'));container.append(foot);
   if(matchMedia('(max-width:1000px)').matches)setDetails(false);
   input.placeholder='Escribe un mensaje…';input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)send.click()}});
   notesToggle.open=true;

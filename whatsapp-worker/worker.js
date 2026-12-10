@@ -194,12 +194,13 @@ client.on('message', async m => {
   return;
  }
 
- if (m.hasMedia) {
-  console.log('[wa] Multimedia aun no habilitada');
+ const isPhoto = m.type === 'image';
+ if (m.hasMedia && !isPhoto) {
+  console.log('[wa] Multimedia no fotografica ignorada');
   return;
  }
 
- if (!m.body) {
+ if (!m.body && !isPhoto) {
   console.log('[wa] Mensaje sin texto');
   return;
  }
@@ -242,10 +243,25 @@ client.on('message', async m => {
    return;
   }
 
+  let photo_b64 = '';
+  if (isPhoto && m.hasMedia) {
+   try {
+    const media = await m.downloadMedia();
+    const maxB64 = 4 * Math.ceil(8 * 1024 * 1024 / 3);
+    if (media && ['image/jpeg','image/png','image/webp'].includes(String(media.mimetype || '').toLowerCase()) &&
+        typeof media.data === 'string' && media.data.length <= maxB64) {
+     photo_b64 = media.data;
+    }
+   } catch (_) {
+    console.log('[wa] Fotografia detectada; descarga no disponible');
+   }
+  }
   const inbound = await api('inbound', {
    provider_id: m.id._serialized,
    sender: sender,
-   text: m.body.slice(0, 5000)
+   text: String(m.body || '').slice(0, 5000),
+   is_photo: isPhoto,
+   photo_b64
   });
 
   if (inbound.accepted === true) console.log('[wa] Mensaje registrado en el servidor');
@@ -361,7 +377,7 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 180 iniciado');
+console.log('[wa] Worker UI 186 iniciado');
 client.initialize().catch(err => {
 
  connection = 'error';

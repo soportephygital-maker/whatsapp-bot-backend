@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.09.04-109'
+UI_VERSION = '2026.12.10-199'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -391,6 +391,44 @@ def _html() -> str:
 .history192-company{display:grid;gap:17px;margin-top:14px}.history192-case-grid .ticket-status-card{margin:0!important;min-width:0}
 
 .case192-photo{margin:8px 0;display:grid;gap:6px;max-width:100%}.case192-photo img{max-width:100%;max-height:320px;object-fit:contain;display:block;border-radius:8px;cursor:zoom-in}.case192-photo-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.case192-photo-actions a{color:#a9d5fa;font-size:11px}.case192-photo-actions button{font-size:11px!important;padding:5px 8px!important}
+</style></head>''', 1)
+    html = re.sub(r'UI \d{4}\.\d{2}\.\d{2}-\d+', f'UI {UI_VERSION}', html)
+    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}', html)
+    html = html.replace('</head>', '''
+<style id="companies199Style">
+.ps-main:has(#companies199){min-width:0;max-width:none!important;width:100%!important;padding:16px 18px!important;box-sizing:border-box}
+.ps-main:has(#companies199)>:not(.ps-topbar):not(#content):not(#globalMsg){display:none!important}
+.ps-main:has(#companies199) #content.card{padding:0!important;margin:0!important;background:transparent!important;border:0!important;box-shadow:none!important;max-width:none!important;width:100%!important}
+#companies199{width:100%;min-width:0;display:flex;flex-direction:column;gap:14px;color:inherit}
+#companies199 *{box-sizing:border-box}
+#companies199 .co199-title h2{margin:0 0 4px;font-size:24px}
+#companies199 .co199-title p{margin:0;color:#9bb8d1}
+#companies199 .co199-layout{display:grid;grid-template-columns:minmax(220px,25%) minmax(0,1fr);gap:12px;align-items:start;min-height:calc(100dvh - 150px)}
+#companies199 .co199-sidebar,#companies199 .co199-main{min-width:0;border:1px solid #28516f;border-radius:14px;background:#0b243b}
+#companies199 .co199-sidebar{position:sticky;top:12px;max-height:calc(100dvh - 120px);overflow:auto;padding:12px;display:grid;gap:10px;scrollbar-width:thin}
+#companies199 .co199-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#companies199 .co199-heading h3{font-size:14px;margin:0}
+#companies199 .co199-heading button,#companies199 .co199-tabs button{width:auto!important;margin:0!important;font-size:12px;padding:8px 10px}
+#companies199 .co199-search{margin:0!important;width:100%;font-size:13px}
+#companies199 .co199-list{display:grid;gap:7px;min-width:0}
+#companies199 .co199-list .company-list-row{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0}
+#companies199 .co199-list button[data-company-key],#companies199 .co199-company{width:100%!important;display:flex;align-items:center;text-align:left;gap:10px;padding:10px!important;margin:0!important;min-width:0;border-radius:9px!important}
+#companies199 .co199-list [data-company-key] b,#companies199 .co199-list [data-company-key] .muted{overflow-wrap:anywhere}
+#companies199 .co199-list .delete-empty-company{width:auto!important;align-self:flex-end;font-size:10px;padding:4px 8px;margin:0!important}
+#companies199 .co199-avatar{display:grid;place-items:center;width:34px;height:34px;flex:none;background:#194d7c;color:#bfe0ff;border-radius:8px;font-size:13px;font-weight:800}
+#companies199 .co199-name{flex:1;min-width:0;display:grid;gap:3px;overflow-wrap:anywhere}
+#companies199 .co199-name small{color:#a4bcd0;font-size:11px}
+#companies199 .co199-company[aria-current="true"]{border-color:#63b3ff!important;background:#164774!important}
+#companies199 .co199-main{min-height:calc(100dvh - 150px);padding:16px;display:flex;flex-direction:column;gap:12px}
+#companies199 .co199-main>h2{margin:0;font-size:22px}
+#companies199 .co199-main>.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#companies199 .co199-main>.card,#companies199 .co199-main>.two,#companies199 .co199-main>#treeVisual{width:100%;min-width:0;margin:0;max-width:none!important}
+#companies199 .co199-tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #28516f;padding-bottom:10px}
+#companies199 .co199-tabs button[aria-current="true"]{border-color:#63b3ff!important;background:#164774!important}
+#companies199 .co199-main [data-co199-anchor]{scroll-margin-top:18px}
+#companies199 [hidden]{display:none!important}
+@media(max-width:1150px){#companies199 .co199-layout{grid-template-columns:minmax(190px,27%) minmax(0,1fr)}#companies199 .co199-main>.two{grid-template-columns:1fr}}
+@media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:300px}#companies199 .co199-main{min-height:0;padding:12px}}
 </style></head>''', 1)
     return html
 
@@ -966,6 +1004,85 @@ if(requests196Original){
   return result;
  };
 }
+
+
+/* UI199: companies workspace, presentation only. Keep original forms and handlers. */
+let co199Opening=0,co199Busy=false;
+function co199Node(tag,cls,value){const n=document.createElement(tag);if(cls)n.className=cls;if(value!==undefined)n.textContent=value;return n}
+function co199Shell(host){
+ const root=co199Node('section');root.id='companies199';
+ const title=co199Node('div','co199-title');title.append(co199Node('h2','','Empresas'),co199Node('p','','Administra empresas, tiendas, flujos y configuraciones.'));
+ const layout=co199Node('div','co199-layout'),side=co199Node('aside','co199-sidebar'),main=co199Node('section','co199-main');
+ const heading=co199Node('div','co199-heading');heading.append(co199Node('h3','','Empresas registradas'));
+ const search=co199Node('input','co199-search');search.type='search';search.placeholder='Buscar empresa…';search.setAttribute('aria-label','Buscar empresa');
+ const list=co199Node('div','co199-list'),empty=co199Node('p','muted','No hay empresas coincidentes.');empty.hidden=true;
+ side.append(heading,search,list,empty);layout.append(side,main);root.append(title,layout);
+ search.oninput=()=>{const q=search.value.trim().toLowerCase();let visible=0;for(const row of list.children){row.hidden=!row.textContent.toLowerCase().includes(q);if(!row.hidden)visible++}empty.hidden=visible>0};
+ return {root,heading,list,search,main,empty};
+}
+function co199EnhanceButton(button){
+ const name=button.querySelector('b'),meta=button.querySelector('.muted');if(!name||button.querySelector('.co199-avatar'))return;
+ const avatar=co199Node('span','co199-avatar',name.textContent.trim().slice(0,2).toUpperCase());
+ const label=co199Node('span','co199-name');label.append(name);if(meta)label.append(meta);button.prepend(avatar,label);
+}
+function co199Overview(){
+ const host=$('content'),original=$('companiesList');if(!host||!original||$('companies199'))return;
+ const ui=co199Shell(host),nodes=[...host.children],create=$('createCompany');
+ // Existing delete, create, and global configuration controls are moved, never recreated.
+ for(const row of [...original.children]){const button=row.matches('[data-company-key]')?row:row.querySelector('[data-company-key]');if(button)co199EnhanceButton(button);ui.list.append(row)}
+ if(!ui.list.children.length)ui.empty.hidden=false;
+ const intro=co199Node('div','card');intro.append(co199Node('h3','','Selecciona una empresa'),co199Node('p','muted','Abre una empresa en el panel lateral para gestionar su información y configuración.'));
+ ui.main.append(intro);
+ for(const node of nodes){if(node===original||node.tagName==='H2'||node.id==='dashOverview')continue;ui.main.append(node)}
+ if(create){const add=co199Node('button','','＋ Nueva empresa');add.type='button';add.onclick=()=>{$('ck')?.scrollIntoView({block:'center'});$('ck')?.focus()};ui.heading.append(add)}
+ host.replaceChildren(ui.root);if(typeof psPermissionSweep==='function')psPermissionSweep();
+}
+function co199Tabs(main){
+ const tabs=co199Node('nav','co199-tabs');tabs.setAttribute('aria-label','Secciones de empresa');
+ const definitions=[['Información',/configuraci[oó]n|informaci[oó]n|identificaci[oó]n/i,'companyName'],['Tiendas',/tiendas|sucursales/i,''],['Soporte',/soporte|correos/i,'supportList'],['Flujo',/árbol|flujo/i,'treeVisual'],['Archivos',/archivos/i,'filesList'],['Configuración',/ticket|configuraci[oó]n|aprendizaje/i,'']];
+ for(const [label,pattern,id] of definitions){
+  let target=id?document.getElementById(id):null;
+  if(!target)target=[...main.querySelectorAll('h2,h3,h4')].find(h=>pattern.test(h.textContent));
+  if(!target||!main.contains(target))continue;
+  target=target.closest('.card')||target;target.dataset.co199Anchor='1';
+  const b=co199Node('button','',label);b.type='button';b.onclick=()=>{for(const n of tabs.children)n.removeAttribute('aria-current');b.setAttribute('aria-current','true');target.scrollIntoView({block:'start',behavior:'smooth'})};tabs.append(b)
+ }
+ if(tabs.children.length){tabs.firstChild.setAttribute('aria-current','true');main.prepend(tabs)}
+}
+function co199Panel(host,rows,key){
+ if(!host||!$('backCompanies')||$('companies199'))return;
+ const nodes=[...host.children],ui=co199Shell(host);
+ const selected=rows.find(c=>String(c.empresa_id)===String(key));
+ for(const c of rows){
+  const b=co199Node('button','co199-company');b.type='button';b.setAttribute('aria-current',String(String(c.empresa_id)===String(key)));
+  const name=String(c.nombre||c.empresa_id||'Empresa'),label=co199Node('span','co199-name');label.append(co199Node('strong','',name),co199Node('small','',String(c.empresa_id||'')+' · '+(c.activa===false?'Inactiva':'Activa')));
+  b.append(co199Node('span','co199-avatar',name.slice(0,2).toUpperCase()),label);b.onclick=()=>{if(!co199Busy&&String(c.empresa_id)!==String(activeCompanyKey))companyPanel(c.empresa_id)};ui.list.append(b)
+ }
+ if(!ui.list.children.length)ui.empty.hidden=false;
+ const back=$('backCompanies');if(back){back.textContent='← Administrar empresas';ui.heading.append(back)}
+ for(const node of nodes){if(node===back||node.id==='dashOverview')continue;ui.main.append(node)}
+ host.replaceChildren(ui.root);co199Tabs(ui.main);
+ if(typeof psPermissionSweep==='function')psPermissionSweep();
+}
+const co199OriginalCompanies=companies;
+companies=async function(...args){
+ const generation=++co199Opening,token=localStorage.getItem(TK);
+ const result=await co199OriginalCompanies(...args);
+ if(generation===co199Opening&&token===localStorage.getItem(TK)&&LIVE_VIEW==='companies'&&$('companiesList'))co199Overview();
+ return result;
+};
+const co199OriginalCompanyPanel=companyPanel;
+companyPanel=async function(key){
+ if(co199Busy)return;co199Busy=true;const generation=++co199Opening,token=localStorage.getItem(TK);
+ try{
+  const result=await co199OriginalCompanyPanel(key);
+  if(generation!==co199Opening||token!==localStorage.getItem(TK)||LIVE_VIEW!=='companies'||String(activeCompanyKey)!==String(key)||!$('backCompanies'))return result;
+  const originalBack=$('backCompanies');let rows=[];
+  try{rows=await api('/api/empresas/listar')}catch(_){return result}
+  if(generation===co199Opening&&token===localStorage.getItem(TK)&&LIVE_VIEW==='companies'&&$('backCompanies')===originalBack&&String(activeCompanyKey)===String(key)&&Array.isArray(rows))co199Panel($('content'),rows,key);
+  return result;
+ }finally{co199Busy=false}
+};
 
 '''
     marker='\n})();'

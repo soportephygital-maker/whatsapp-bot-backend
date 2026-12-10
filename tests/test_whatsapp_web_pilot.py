@@ -509,13 +509,18 @@ def test_photo_received_in_auto_timed_human_and_closed_modes(monkeypatch):
     with p.SessionLocal() as db:
         admin=User(username="admin",password_hash="test",role="admin",is_active=True)
         reader=User(username="reader",password_hash="test",role="lector",is_active=True)
-        db.add_all([admin,reader]);db.commit()
+        company=Company(company_key="photo-test",name="Empresa de prueba")
+        db.add_all([admin,reader,company]);db.flush()
+        db.add(Store(company_id=company.id,name="Sucursal"))
+        company_id=company.id
+        db.commit()
         for u in (admin,reader):
             db.refresh(u);db.expunge(u)
     monkeypatch.setattr(p.web_bot,"run_tree",lambda *args: pytest.fail("Photo must not advance tree"))
     p.start(None)
     try:
         confirm_account(account)
+        p.set_bot_config(p.WebBotConfig(account=account,enabled=True,company_ids=[company_id]),None)
         for index,mode in enumerate(("auto","timed","human","closed")):
             with p.SessionLocal() as db:
                 t=p.web_bot.new_thread(db,account,recipient,origin="inbound",now=p.time.time())
@@ -545,10 +550,13 @@ def test_photo_received_in_auto_timed_human_and_closed_modes(monkeypatch):
         assert not p.inbound(failed,None)["photo_saved"]
         last=p.history(recipient,0,None)["messages"][-1]
         assert not last["photo"] and "No se pudo recuperar" in last["text"]
+        unknown=p.Inbound(provider_id="first-photo",sender="525550000009",is_photo=True,photo_b64=encoded)
+        assert p.inbound(unknown,None)["photo_saved"]
+        assert p.history("525550000009",0,None)["messages"][0]["photo"]
         assert p.poll(None)["job"] is None
         p.delete_history(p.HistoryDeletion(account=account,recipient=recipient,cursor=cursor,confirmation="ELIMINAR"),None)
         with p.SessionLocal() as db:
             assert db.get(WhatsAppWebPhoto,cursor) is None
-            assert db.query(WhatsAppWebPhoto).count()==3
+            assert db.query(WhatsAppWebPhoto).count()==4
     finally:
         p.stop(None)

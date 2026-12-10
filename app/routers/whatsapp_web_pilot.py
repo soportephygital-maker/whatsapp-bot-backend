@@ -17,7 +17,7 @@ from ..services.user_access import allowed_company_ids
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
 from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message, SupportTicket, Store, ConversationChannel, HelpRequest
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
@@ -1174,6 +1174,43 @@ def workspace_status(user: User=Depends(get_current_user)):
                 "connected":snapshot.get("connected",False),"connection":"ready" if snapshot.get("connected") else "offline",
                 "account":snapshot.get("account",""),"automatic_replies":snapshot.get("automatic_replies",False),"messages":snapshot.get("messages",[]),
                 "contacts":[{**c,"can_send":bool(mode=="send" and c.get("can_send"))} for c in snapshot.get("contacts",[])]}
+
+
+@router.get("/workspace/overview")
+def workspace_overview(user: User=Depends(get_current_user)):
+    """Small operational overview; same access gate as the shared inbox."""
+    with _lock:
+        _workspace_require(user)
+        snapshot=_workspace_case_snapshot(status(None),user)
+        contacts=snapshot.get("contacts",[])
+        pending=[c for c in contacts if c.get("bot_mode")=="human" and not c.get("owner_id")]
+        latest={m["recipient"]:m for m in snapshot.get("messages",[])}
+        with SessionLocal() as db:
+            counts=db.query(Company.name,func.count(SupportTicket.id)).join(
+                SupportTicket,SupportTicket.company_id==Company.id
+            ).filter(SupportTicket.status!="closed").group_by(Company.name).all()
+            ids=[c["ticket_id"] for c in pending if c.get("ticket_id")]
+            tickets={t.id:t for t in db.query(SupportTicket).filter(SupportTicket.id.in_(ids)).all()} if ids else {}
+            rows=[]
+            for c in pending:
+                ticket=tickets.get(c.get("ticket_id"))
+                last=latest.get(c["phone"],{})
+                description=ticket.description if ticket else ""
+                # Prefer the issue in the saved intake, not the final bot acknowledgement.
+                if description and "Situación:" in description:
+                    description=description.split("Situación:",1)[1].strip()
+                timestamp=ticket.opened_at.replace(tzinfo=timezone.utc).timestamp() if ticket and ticket.opened_at else last.get("at",0)
+                rows.append({"recipient":c["phone"],"name":c.get("name",""),
+                    "company":c.get("company_name") or c.get("company") or "Sin marca",
+                    "store":c.get("store_name") or c.get("store") or "Por identificar",
+                    "ticket":c.get("ticket_code") or "", "issue":str(description or "Solicitud de asesor")[:240],
+                    "at":timestamp,"priority":c.get("priority","normal")})
+            rows.sort(key=lambda c:({"critica":0,"alta":1}.get(c["priority"],2),c["at"]))
+            return {"connected":bool(snapshot.get("connected")),"bot_enabled":bool(snapshot.get("automatic_replies")),
+                "waiting":len(pending),"human":sum(c.get("bot_mode")=="human" and bool(c.get("owner_id")) for c in contacts),
+                "auto":sum(c.get("bot_mode")=="auto" for c in contacts) if snapshot.get("automatic_replies") else 0,
+                "tickets":sum(n for _,n in counts),"distribution":[{"company":name,"count":n} for name,n in sorted(counts)],
+                "pending":rows[:50]}
 
 @router.get("/workspace/history")
 def workspace_history(recipient: str,before: int=0,user: User=Depends(get_current_user)):

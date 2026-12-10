@@ -1,6 +1,6 @@
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -604,7 +604,7 @@ renderGeneralDashboard=async function(){
  try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
  const content=document.getElementById('content');if(!content)return;
  err('');
- content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-196</span></div></section>';
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-197</span></div></section>';
  const root=home185Root();
  root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
  root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
@@ -983,3 +983,16 @@ def dashboard_email_milestone():
 @router.get('/dashboard.js')
 def dashboard_email_milestone_js():
     return Response(_js(), media_type='application/javascript', headers={'Cache-Control':'no-store, no-cache, must-revalidate, max-age=0'})
+
+
+# Explicit administrator file inspection; existing case and WhatsApp intake remain unchanged.
+from .super_admin import require_super_admin
+from ..services import ai_learning, ai_media_inspection
+
+@router.post('/api/admin-ai/inspect-media')
+def admin_ai_inspect_media(file: UploadFile = File(...), analyze: bool = Form(False), user: User = Depends(require_super_admin)):
+    data = file.file.read(ai_media_inspection.MAX_BYTES + 1)
+    try:
+        return ai_media_inspection.inspect_media(data, (file.filename or 'archivo')[:255], analyze=analyze, provider=ai_learning._provider())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

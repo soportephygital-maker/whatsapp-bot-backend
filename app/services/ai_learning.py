@@ -9,6 +9,7 @@ import requests
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from . import ai_pretraining
 from ..models import AIAdminMessage, AILearningPoint, Company, CompanyFile, Conversation, ConversationChannel, Message, Store, SupportTicket
 
 
@@ -634,6 +635,8 @@ def approved_context(db: Session, company_id: int | None = None, limit: int = 30
     query = db.query(AILearningPoint).filter(AILearningPoint.status == 'approved')
     if company_id is not None:
         query = query.filter((AILearningPoint.company_id == company_id) | (AILearningPoint.company_id.is_(None)))
+    else:
+        query = query.filter(AILearningPoint.company_id.is_(None))
     rows = query.order_by(AILearningPoint.updated_at.desc()).limit(limit).all()
     chunks = []
     for row in rows:
@@ -690,6 +693,8 @@ def _learning_matches(db: Session, company_id: int | None, query: str, approved_
         q = q.filter(AILearningPoint.status == 'approved')
     if company_id is not None:
         q = q.filter((AILearningPoint.company_id == company_id) | (AILearningPoint.company_id.is_(None)))
+    else:
+        q = q.filter(AILearningPoint.company_id.is_(None))
     rows = q.order_by(AILearningPoint.updated_at.desc()).limit(200).all()
     scored = []
     for row in rows:
@@ -817,35 +822,42 @@ def _save_admin_training(db: Session, company_id: int | None, draft: dict[str, s
 
 def _interpret_admin_training(db: Session, *, username: str, message: str, company_id: int | None) -> dict[str, Any] | None:
     current = _parse_training(message)
-    previous = _recent_training_context(db, username)
-    continuing = bool(previous.get('problem') or previous.get('procedure'))
-    if not _training_intent(message) and not continuing:
+    previous = ai_pretraining.read_draft(db, username, company_id)
+    explicit = _training_intent(message) and not ai_pretraining.is_question(message)
+    if ai_pretraining.social_reply(message) or ai_pretraining.is_question(message):
+        ai_pretraining.write_draft(db, username, company_id, {})
         return None
-    draft = _merge_training_context(previous, current, message)
-    if not draft['problem']:
-        return {
-            'reply': 'Entiendo que quieres enseñarme un procedimiento. ¿Cuál es exactamente el problema o situación que debe detectar el bot? Por ejemplo: “la etiqueta está apagada” o “la PDA marca Timeout”.',
-            'configured': True, 'provider': _provider(), 'training_state': 'needs_problem',
-        }
-    if not draft['procedure']:
-        return {
-            'reply': f"Entendí el problema: “{draft['problem']}”. ¿Qué debe hacer el bot paso a paso cuando ocurra? Indícame primero qué debe verificar y qué debe hacer después según el resultado.",
-            'configured': True, 'provider': _provider(), 'training_state': 'needs_procedure',
-        }
-    row = _save_admin_training(db, company_id, draft)
-    return {
-        'reply': (
-            '🧠 Entendí la enseñanza y creé una neurona pendiente de aprobación.\n\n'
-            f"Tema: {draft['topic']}\n"
-            f"Problema: {draft['problem']}\n"
-            f"Procedimiento: {draft['procedure']}\n\n"
-            'Todavía no responderé esto a clientes hasta que la apruebes en IA · Aprendizaje. Puedes seguir corrigiéndome o agregar excepciones y actualizaré el punto pendiente.'
-        ),
-        'configured': True,
-        'provider': _provider(),
-        'training_state': 'pending_created',
-        'learning_point_id': row.id,
-    }
+    if not explicit and not previous:
+        return None
+    # A new explicit problem never inherits a completed or unrelated procedure.
+    if explicit and current.get('problem') and current['problem'] != previous.get('problem'):
+        previous = {}
+    if not explicit:
+        missing = [k for k in ('problem','procedure') if not previous.get(k)]
+        if len(missing) != 1 or len(ai_pretraining.normalized(message).split()) < 3:
+            return None
+        current[missing[0]] = message.strip()
+    draft = {k: current.get(k) or previous.get(k) or '' for k in ('topic','problem','procedure')}
+    if not draft['topic'] and draft['problem']:
+        draft['topic'] = _topic_label(draft['problem'], limit=4)
+    if not draft['problem'] or not draft['procedure']:
+        ai_pretraining.write_draft(db, username, company_id, draft)
+        missing = 'problem' if not draft['problem'] else 'procedure'
+        reply = ('¿Cuál es el problema exacto que quieres enseñarme? Indica el equipo y el síntoma.' if missing=='problem' else
+                 f"Entendí el problema: {draft['problem']}. ¿Cuál es el procedimiento autorizado, incluyendo qué verificar primero y qué hacer según el resultado?")
+        return {'reply':reply,'configured':True,'provider':_provider(),'training_state':'needs_'+missing}
+    label = f"Tema: {draft['topic']}. Problema: {draft['problem']}"[:4000]
+    q = db.query(AILearningPoint).filter(AILearningPoint.status=='pending', AILearningPoint.problem==label)
+    q = q.filter(AILearningPoint.company_id.is_(None)) if company_id is None else q.filter(AILearningPoint.company_id==company_id)
+    row = q.first()
+    if row:
+        row.solution=draft['procedure'][:4000]
+    else:
+        row=AILearningPoint(company_id=company_id,ticket_id=None,problem=label,solution=draft['procedure'][:4000],confidence=75,status='pending')
+        db.add(row)
+        db.flush()
+    ai_pretraining.write_draft(db, username, company_id, {})
+    return {'reply':f"Guardé una propuesta pendiente de aprobación.\n\nTema: {draft['topic']}\nProblema: {draft['problem']}\nProcedimiento: {draft['procedure']}\n\nNo se usará con clientes hasta que un administrador la apruebe. Para corregirla, indica nuevamente el tema y problema.",'configured':True,'provider':_provider(),'training_state':'pending_created','learning_point_id':row.id}
 
 
 def learn_from_conversation(db: Session, ticket: SupportTicket) -> AILearningPoint | None:
@@ -924,7 +936,13 @@ def _retrieval_answer(db: Session, company_id: int | None, message: str) -> str:
 
 
 def admin_chat(db: Session, *, username: str, message: str, company_id: int | None = None) -> dict[str, Any]:
-    # Read context BEFORE storing this turn so follow-up interpretation uses previous turns only.
+    social = ai_pretraining.social_reply(message)
+    if social:
+        ai_pretraining.write_draft(db, username, company_id, {})
+        db.add(AIAdminMessage(username=username, role='admin', body=message))
+        db.add(AIAdminMessage(username=username, role='assistant', body=social))
+        return {'reply': social, 'configured': True, 'provider': _provider(), 'training_state': 'conversation'}
+    # Read only the explicitly scoped draft, not historical completed lessons.
     training = _interpret_admin_training(db, username=username, message=message, company_id=company_id)
     db.add(AIAdminMessage(username=username, role='admin', body=message))
     if training is not None:
@@ -940,7 +958,7 @@ def admin_chat(db: Session, *, username: str, message: str, company_id: int | No
         db.add(AIAdminMessage(username=username, role='assistant', body=reply))
         return {'reply': reply, 'configured': True, 'provider': 'retrieval'}
 
-    instructions = (
+    instructions = ai_pretraining.GUIDANCE + ' ' + (
         'Eres el asistente interno de aprendizaje de Phygital Bot. Solo ayudas al administrador. '
         'No inventes procedimientos. Usa conocimiento aprobado, manuales recuperados y la instrucción del administrador. '
         'Cuando el administrador esté enseñando una regla, identifica problema, procedimiento, condiciones y excepciones. '
@@ -948,7 +966,10 @@ def admin_chat(db: Session, *, username: str, message: str, company_id: int | No
         'Los manuales son referencia; si contradicen un punto aprobado, señala la contradicción y pide decisión.'
     )
     prompt = f'Empresa: {company.name if company else "general"}\n\nPuntos aprobados:\n{context or "Ninguno todavía"}\n\nManuales recuperados:\n{manuals or "Ninguno relacionado"}\n\nAdministrador: {message}'
-    reply = _generate(provider, instructions=instructions, prompt=prompt) or _retrieval_answer(db, company_id, message)
+    try:
+        reply = _generate(provider, instructions=instructions, prompt=prompt) or _retrieval_answer(db, company_id, message)
+    except (requests.RequestException, ValueError):
+        reply = 'El modelo no está disponible en este momento. ' + _retrieval_answer(db, company_id, message)
     db.add(AIAdminMessage(username=username, role='assistant', body=reply))
     return {'reply': reply, 'configured': True, 'provider': provider}
 
@@ -958,6 +979,7 @@ def customer_suggestion(db: Session, *, company_id: int, question: str) -> str:
     if not settings.ai_learning_enabled:
         return ''
     matches = _learning_matches(db, company_id, question, approved_only=True, limit=6)
+    matches = [r for r in matches if not str(r.problem or '').startswith('[BASE OPERATIVA]')]
     if not matches:
         return ''
     provider = _provider()
@@ -969,5 +991,5 @@ def customer_suggestion(db: Session, *, company_id: int, question: str) -> str:
             return ''
         return str(best.solution or '').strip()
     context = '\n\n'.join(f'Problema: {r.problem}\nSolución aprobada: {r.solution}' for r in matches)
-    text = _generate(provider, instructions='Responde como soporte Phygital. Usa solo el conocimiento aprobado proporcionado. Si no hay coincidencia clara, responde exactamente NO_SEGURO. Sé breve y concreto.', prompt=f'Conocimiento aprobado:\n{context}\n\nConsulta del cliente:\n{question}').strip()
+    text = _generate(provider, instructions=ai_pretraining.GUIDANCE+' Responde como soporte Phygital. Usa solo el conocimiento aprobado proporcionado. Si no hay coincidencia clara, responde exactamente NO_SEGURO. Sé breve y concreto.', prompt=f'Conocimiento aprobado:\n{context}\n\nConsulta del cliente:\n{question}').strip()
     return '' if not text or text == 'NO_SEGURO' else text

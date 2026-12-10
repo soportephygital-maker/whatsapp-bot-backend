@@ -25,7 +25,7 @@ app.include_router(phygital_agent.router)
 app.include_router(phygital_agent.ui_router)
 _agent_original_html = dashboard_email_milestone_patch._html
 def _agent_html():
-    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js?v=2026.12.10-196" defer></script></body>')
+    return _agent_original_html().replace('</body>', '<script src="/phygital-agent.js" defer></script><script src="/whatsapp-web-dashboard.js?v=2026.12.10-197" defer></script></body>')
 dashboard_email_milestone_patch._html = _agent_html
 app.include_router(super_admin.router)
 app.include_router(super_admin_email_pause.router)
@@ -182,6 +182,15 @@ def startup():
         iqos_support.ensure_iqos_template(db)
         iqos_support.ensure_iqos_guided_alignment(db)
         coppel_support.ensure_coppel_template(db)
+        # Idempotent pending baseline; never auto-approve or block the service on failure.
+        try:
+            from .services.ai_pretraining import seed_pending
+            seed_pending(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            import logging
+            logging.getLogger(__name__).exception('AI baseline seed unavailable')
     finally:
         db.close()
 

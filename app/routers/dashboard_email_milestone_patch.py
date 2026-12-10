@@ -336,6 +336,9 @@ def _html() -> str:
 @media(max-width:540px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:110px minmax(0,1fr)}#case191Workspace .case191-avatar{display:none}#case191Workspace .case191-contact{grid-template-columns:1fr}#case191Workspace .case191-chat-head,#case191Workspace .case191-left-head{padding:7px}#case191Workspace #chatBox{padding:8px!important}#case191Workspace .case191-composer{padding:6px}#case191Workspace #sendReply{padding:7px!important}}
 </style></head>''', 1)
     html = html.replace('</head>', '<style id="history192Style">.history192-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:18px}.history192-card{display:flex!important;flex-direction:column;align-items:flex-start;text-align:left;padding:20px!important;gap:9px;border-radius:16px!important;min-height:210px;background:linear-gradient(145deg,#102e49,#0a2036)!important}.history192-card strong{font-size:19px}.history192-avatar{display:grid;place-items:center;width:48px;height:48px;border-radius:13px;background:#194b76;color:#d7eeff;font-weight:750}.history192-count{font-size:32px;font-weight:750;color:#86cdff}.history192-card small{color:#a8c4db}.history192-open{color:#87cfff;font-weight:650;margin-top:auto}.case192-media img{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px;cursor:pointer}.case192-media button{font-size:12px;padding:5px 8px!important;margin-top:5px!important}.case192-media{margin:8px 0;color:#b8d1e4}</style></head>')
+    # Normalize inherited version labels and the cache-busting URL after all wrappers.
+    html = re.sub(r'UI \d{4}\.\d{2}\.\d{2}-\d+', f'UI {UI_VERSION}', html)
+    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}', html)
     return html
 
 

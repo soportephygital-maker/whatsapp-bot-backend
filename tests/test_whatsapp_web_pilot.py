@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from app.routers import whatsapp_web_pilot as p
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from app.models import WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company, Store, WhatsAppWebThread
+from app.models import Conversation, ConversationChannel, SupportTicket, SupportTicketReference, HelpRequest, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, Contact, GlobalSetting, User, UserPermission, UserCompanyAccess, Company, Store, WhatsAppWebThread
 
 actual_directory = p._directory
 
@@ -21,6 +21,11 @@ def isolated_history(monkeypatch):
     UserPermission.__table__.create(engine)
     UserCompanyAccess.__table__.create(engine)
     GlobalSetting.__table__.create(engine)
+    Conversation.__table__.create(engine)
+    ConversationChannel.__table__.create(engine)
+    SupportTicket.__table__.create(engine)
+    SupportTicketReference.__table__.create(engine)
+    HelpRequest.__table__.create(engine)
     monkeypatch.setattr(p, 'SessionLocal', sessionmaker(bind=engine))
     monkeypatch.setattr(p, '_directory', lambda: [])
     yield
@@ -425,3 +430,57 @@ def test_web_chatbot_deadline_fixed_and_scoped():
         db.commit()
         assert a.pause_until==28900
         assert p.web_bot.thread(db,"525550000008","525550000001") is None
+
+
+def test_advisor_claim_transfer_and_internal_notes(monkeypatch):
+    monkeypatch.setenv("PHYGITAL_WEB_TEST_ENABLED","1")
+    monkeypatch.setenv("PHYGITAL_AGENT_ADMIN_SECURED","1")
+    monkeypatch.setenv("PHYGITAL_TEST_PHONE","5550000001")
+    monkeypatch.setenv("PHYGITAL_BOT_PHONE","5550000000")
+    monkeypatch.setattr(p.whatsapp_central,'available',lambda: True)
+    monkeypatch.setattr(p.whatsapp_central,'launch',lambda key: None)
+    account="525550000000"
+    recipient="525550000001"
+    with p.SessionLocal() as db:
+        admin=User(username="admin",password_hash="test",role="admin",is_active=True)
+        first=User(username="advisor1",password_hash="test",role="operador",is_active=True)
+        second=User(username="advisor2",password_hash="test",role="operador",is_active=True)
+        db.add_all([admin,first,second])
+        db.commit()
+        for u in (admin,first,second):
+            db.refresh(u);db.expunge(u)
+    p.start(None)
+    try:
+        confirm_account(account)
+        p.workspace_grant(first.id,p.WorkspaceGrant(mode="send"),None)
+        p.workspace_grant(second.id,p.WorkspaceGrant(mode="send"),None)
+        with p.SessionLocal() as db:
+            t=p.web_bot.new_thread(db,account,recipient,origin="inbound",now=p.time.time())
+            t.mode="human"
+            db.commit()
+        with pytest.raises(HTTPException):
+            p.workspace_send(p.Outbound(text="not claimed",recipient=recipient),first)
+        def change(action,user,**extra):
+            return p.update_workspace_case(p.CaseUpdate(account=account,recipient=recipient,action=action,**extra),user)
+        assert change("claim",first)["owner_id"]==first.id
+        with pytest.raises(HTTPException):
+            change("claim",second)
+        with pytest.raises(HTTPException):
+            p.workspace_send(p.Outbound(text="blocked",recipient=recipient),second)
+        change("note",first,text="Nota privada")
+        change("priority",first,priority="alta")
+        info=p.workspace_case(account,recipient,admin)
+        assert info["notes"][0]["text"]=="Nota privada" and info["priority"]=="alta"
+        assert p.poll(None)["job"] is None
+        job=p.workspace_send(p.Outbound(text="queued before transfer",recipient=recipient),first)
+        with pytest.raises(HTTPException):
+            change("assign",first,owner_id=second.id)
+        assert change("assign",admin,owner_id=second.id)["owner_id"]==second.id
+        assert p.poll(None)["job"] is None
+        assert p.history(recipient,0,None)["messages"][-1]["status"]=="unconfirmed"
+        assert change("claim",second)["owned_by_me"]
+        p.set_bot_mode(p.WebBotMode(account=account,recipient=recipient,mode="closed"),second)
+        assert not p.workspace_case(account,recipient,admin)["owner_id"]
+        assert p.workspace_case(account,recipient,admin)["notes"][0]["text"]=="Nota privada"
+    finally:
+        p.stop(None)

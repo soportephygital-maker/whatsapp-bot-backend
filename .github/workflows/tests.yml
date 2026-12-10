@@ -38,3 +38,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: node -e "const fs=require('fs'); const source=fs.readFileSync(require.resolve('whatsapp-web.js/src/Client.js'),'utf8'); if(!source.includes('WAWebBackendEventBus') || !source.includes('loginRoute')) process.exit(1); require('whatsapp-web.js')"
+
+      - run: npm install --no-save --no-audit --no-fund jsdom@26.1.0
+      - run: python -c "from pathlib import Path; s=Path('../app/routers/whatsapp_web_dashboard.py').read_text(); Path('/tmp/phygital-workspace.js').write_text(s.split('JS = r'+chr(34)*3,1)[1].rsplit(chr(34)*3,1)[0])"
+      - run: node test-dashboard-workspace.js /tmp/phygital-workspace.js

@@ -25,6 +25,7 @@ from openpyxl.styles import Font, PatternFill
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 router = APIRouter(prefix="/api/whatsapp-web/pilot")
 _lock = threading.RLock()
@@ -1121,13 +1122,44 @@ def update_workspace_case(data:CaseUpdate,user:User=Depends(get_current_user)):
 
 def _workspace_case_snapshot(snapshot,user):
     account=snapshot.get("account","")
-    if not account:return snapshot
+    contacts=snapshot.get("contacts",[])
+    if not account or not contacts:return snapshot
+    # Bulk-load metadata, rather than making a query per contact every refresh.
+    numbers=[c["phone"] for c in contacts]
+    keys=[_case_key(account,n) for n in numbers]
     with SessionLocal() as db:
-        for c in snapshot.get("contacts",[]):
-            info=_case_view(db,account,c["phone"],user.id)
-            c.update(info)
-            if info["owner_id"] and not info["owned_by_me"]:
-                c["can_send"]=False
+        records={r.key:dict(r.value or {}) for r in db.query(GlobalSetting).filter(GlobalSetting.key.in_(keys)).all()}
+        threads={r.recipient:r for r in db.query(WhatsAppWebThread).filter_by(account=account).all()}
+        ids={r.conversation_id for r in threads.values() if r.conversation_id}
+        conversations={r.id:r for r in db.query(Conversation).filter(Conversation.id.in_(ids)).all()} if ids else {}
+        channels={r.conversation_id:r for r in db.query(ConversationChannel).filter(ConversationChannel.conversation_id.in_(ids)).all()} if ids else {}
+        tickets={r.conversation_id:r for r in db.query(SupportTicket).options(selectinload(SupportTicket.public_reference)).filter(SupportTicket.conversation_id.in_(ids)).all()} if ids else {}
+        company_ids={r.company_id for r in conversations.values() if r.company_id}
+        store_ids={r.store_id for r in channels.values() if r.store_id}
+        companies={r.id:r for r in db.query(Company).filter(Company.id.in_(company_ids)).all()} if company_ids else {}
+        stores={r.id:r for r in db.query(Store).filter(Store.id.in_(store_ids)).all()} if store_ids else {}
+        owner_cache={}
+        from ..services.ticketing import ticket_code
+        for c in contacts:
+            number=c["phone"]
+            record=records.get(_case_key(account,number),{})
+            owner_key=(record.get("owner_id"),record.get("owner_name"))
+            if owner_key not in owner_cache:
+                owner_cache[owner_key]=_case_owner(db,record)
+            owner=owner_cache[owner_key]
+            thread=threads.get(number)
+            cid=thread.conversation_id if thread else None
+            conversation=conversations.get(cid)
+            channel=channels.get(cid)
+            company=companies.get(conversation.company_id) if conversation else None
+            store=stores.get(channel.store_id) if channel else None
+            ticket=tickets.get(cid)
+            c.update(owner_id=owner.id if owner else None,owner_name=owner.username if owner else "",
+                owned_by_me=bool(owner and owner.id==user.id),priority=record.get("priority","normal"),
+                assigned_at=record.get("assigned_at",0) if owner else 0,
+                company_name=company.name if company else "",store_name=store.name if store else "",
+                ticket_code=ticket_code(ticket,company,store) if ticket else "",ticket_id=ticket.id if ticket else None)
+            if owner and owner.id!=user.id:c["can_send"]=False
     return snapshot
 
 @router.get("/workspace/status")

@@ -182,17 +182,21 @@ def startup():
         iqos_support.ensure_iqos_template(db)
         iqos_support.ensure_iqos_guided_alignment(db)
         coppel_support.ensure_coppel_template(db)
-        # Idempotent pending baseline; never auto-approve or block the service on failure.
-        try:
-            from .services.ai_pretraining import seed_pending
-            seed_pending(db)
-            db.commit()
-        except Exception:
-            db.rollback()
-            import logging
-            logging.getLogger(__name__).exception('AI baseline seed unavailable')
     finally:
         db.close()
+
+    # Separate transaction: the learning seed must not affect core startup data.
+    seed_db = SessionLocal()
+    try:
+        from .services.ai_pretraining import seed_pending
+        seed_pending(seed_db)
+        seed_db.commit()
+    except Exception:
+        seed_db.rollback()
+        import logging
+        logging.getLogger(__name__).exception('AI baseline seed unavailable')
+    finally:
+        seed_db.close()
 
     phygital_agent.start()
     if settings.environment.lower() == 'production':

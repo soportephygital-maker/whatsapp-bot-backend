@@ -27,7 +27,7 @@ JS = r"""
  function close(){releasePhotos();releasePhotos=()=>{};clearInterval(timer);timer=null;observer?.disconnect();observer=null;const old=panel;panel=null;old?.remove();button?.classList.remove('ps-active');button?.removeAttribute('aria-current')}
  function clear(){close();button?.remove();button=null}
  async function open(options={}){
-  if(panel?.isConnected||accessMode==='off')return;
+  if(accessMode==='off')return;if(panel?.isConnected){panel.dispatchEvent(new CustomEvent('wa190:select',{detail:options}));return}
   const adminView=accessMode==='admin',sendView=adminView||accessMode==='send';
   close();const host=document.getElementById('content');if(!host)return;
   panel=el('section');panel.id='phygitalWhatsAppWorkspace';panel.style.cssText='min-width:0;max-width:100%;color:inherit;display:flex;flex-direction:column;gap:14px';
@@ -71,9 +71,16 @@ JS = r"""
   const botState=el('p','Chatbot: consultando estado'),activateBot=el('button','🤖 Activar chatbot'),pauseBot=el('button','⏸ Pausar 8 horas'),finishBot=el('button','✓ Finalizar atención'),botFeedback=el('p');
   const botControls=el('div');botControls.style.cssText='display:flex;flex-wrap:wrap;gap:8px;align-items:center';
   botControls.append(activateBot,pauseBot,finishBot);botControls.hidden=!sendView;botFeedback.setAttribute('role','status');
-  const historyTools=el('details');historyTools.append(el('summary','⚙ Administrar historial'),deleteConversation,deletionStatus);historyTools.hidden=!adminView;chat.append(chatTitle,contactLabel,botState,mode,botControls,botFeedback,older,transcript,quick,input,send,historyTools);
+  const historyTools=el('details');historyTools.append(el('summary','⚙ Administrar historial'),deleteConversation,deletionStatus);historyTools.hidden=!adminView;
+  const chatHead=el('div'),chatAvatar=el('span'),chatIdentity=el('div'),showDetails=el('button','ⓘ'),chatMenu=el('details'),menuSummary=el('summary','⋮'),statusBar=el('div'),composer=el('div'),composeRow=el('div'),composeMeta=el('div'),newMessages=el('button','↓ Ir al último mensaje');
+  chatHead.className='wa190-chat-head';chatAvatar.className='wa190-avatar';chatIdentity.className='wa190-ident';chatIdentity.append(chatTitle,contactLabel);showDetails.type='button';showDetails.title='Mostrar u ocultar datos del cliente';showDetails.setAttribute('aria-label',showDetails.title);
+  chatMenu.className='wa190-menu';menuSummary.title='Acciones de conversación';chatMenu.append(menuSummary,botControls,historyTools);chatHead.append(chatAvatar,chatIdentity,showDetails,chatMenu);
+  statusBar.className='wa190-statusbar';statusBar.append(botState);composer.className='wa190-composer';composeRow.className='wa190-compose-row';composeMeta.className='wa190-compose-meta';composeMeta.append(mode,botFeedback);
+  composeRow.append(input,send);composer.append(quick,composeRow,composeMeta);transcript.classList.add('wa190-transcript');newMessages.className='wa190-jump';newMessages.hidden=true;newMessages.onclick=()=>{transcript.scrollTop=transcript.scrollHeight;newMessages.hidden=true};
+  transcript.addEventListener('scroll',()=>{if(transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<70)newMessages.hidden=true});
+  chat.append(chatHead,statusBar,older,transcript,newMessages,composer);chat.classList.add('wa190-chat');
   const list=el('section');list.className='card';list.style.cssText='border:1px solid var(--ps-line,#2b587f);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0';
-  const newChat=el('button','+ Nueva conversación');newChat.disabled=true;
+  const newChat=el('button','+ Nuevo chat');newChat.disabled=true;
   const search=el('input');search.placeholder='🔎 Nombre, empresa, tienda o teléfono';search.setAttribute('aria-label','Buscar contacto autorizado');search.style.cssText='width:100%;box-sizing:border-box;padding:9px';
   const contactsList=el('div');contactsList.style.cssText='display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto';
   const filter=el('select');filter.setAttribute('aria-label','Filtro de conversaciones');
@@ -81,44 +88,59 @@ JS = r"""
   let activeRecipient='', currentMessages=[], contacts=[], connected=false, sending=false, botEnabled=false, botBusy=false;
   let historyRows=[], historyFor='', nextBefore=null, historyLoading=false, historyRevision='', historyGeneration=0, deletingHistory=false;
   const canSend=()=>sendView&&connected&&contacts.some(c=>c.phone===activeRecipient&&c.can_send&&(c.bot_mode!=='human'||c.owned_by_me));
+  const drafts=new Map(),noteDrafts=new Map();let lastList='',lastNotes='';
+  function nameOf(c){return c?.name&&c.name!=='Contacto archivado'?c.name:(c?.phone?'+'+c.phone:'Conversación')}
+  function initials(c){return String(nameOf(c)).replace(/^\+/,'').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()}
   function contactTitle(c){return [c.name,c.company,c.store,c.position].filter(Boolean).join(' · ')}
+  function draftKey(phone=activeRecipient){return viewAccount+':'+phone}
+  function rememberDraft(){if(activeRecipient&&viewAccount){drafts.set(draftKey(),input.value);noteDrafts.set(draftKey(),noteInput.value)}}
+  function restoreDraft(){input.value=drafts.get(draftKey())||'';noteInput.value=noteDrafts.get(draftKey())||''}
+  function smallTime(at){return at?new Date(at*1000).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'}):''}
   function selectContact(phone){
    if(sending||phone===activeRecipient)return;
-   activeRecipient=phone;input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory();renderChat();updateList();loadHistory().catch(showHistoryError);loadCase();
+   rememberDraft();activeRecipient=phone;caseData=null;restoreDraft();caseFeedback.textContent='';resetHistory();renderChat();updateList();loadHistory().catch(showHistoryError);loadCase();
   }
   const stateNames={human:'Esperando asesor',assigned:'En atención humana',auto:'Chatbot activo',timed:'Pausada 8 horas',closed:'Finalizada',new:'Sin iniciar'};
   const stateColors={human:'#f2b940',assigned:'#2196ff',auto:'#18c788',timed:'#8b5cf6',closed:'#8eacc8',new:'#8eacc8'};
-  const summary=el('div');summary.className='wa-summary';
+  const summary=el('div');summary.className='wa-summary';const tabs=el('div');tabs.className='wa190-filters';
+  const filterLabels={'Todas':'Todas','Esperando asesor':'Pendientes','En atención humana':'Humanas','Chatbot activo':'Chatbot','Pausadas':'Pausadas','Finalizadas':'Finalizadas','Pendientes de respuesta':'Sin respuesta'};
+  for(const [value,label] of Object.entries(filterLabels)){const b=el('button',label);b.type='button';b.dataset.filter=value;b.onclick=()=>{filter.value=value;updateList()};tabs.append(b)}
   function visibleState(c){return c.bot_mode==='human'&&c.owner_id?'assigned':c.bot_mode==='auto'&&!botEnabled?'new':(c.bot_mode||'new')}
   function updateList(){
    const counts={Todas:contacts.length,'Esperando asesor':contacts.filter(c=>visibleState(c)==='human').length,'En atención humana':contacts.filter(c=>visibleState(c)==='assigned').length,'Chatbot activo':contacts.filter(c=>visibleState(c)==='auto').length,'Pausadas':contacts.filter(c=>visibleState(c)==='timed').length,'Finalizadas':contacts.filter(c=>visibleState(c)==='closed').length};
-   summary.replaceChildren(...[['Esperando asesor','⚑',counts['Esperando asesor']],['Chatbot activo','🤖',counts['Chatbot activo']],['En atención humana','👤',counts['En atención humana']],['Finalizadas','✓',counts.Finalizadas]].map(([label,icon,n])=>{
-    const card=el('button');card.type='button';card.className='wa-kpi';card.setAttribute('aria-label',label+': '+n);card.append(el('span',icon+' '+label),el('strong',String(n)));card.onclick=()=>{filter.value=label;updateList()};return card;
-   }));
+   const kpis=[['Esperando asesor','⚑',counts['Esperando asesor']],['En atención humana','👤',counts['En atención humana']],['Chatbot activo','🤖',counts['Chatbot activo']],['Finalizadas','✓',counts.Finalizadas]];
+   if(!summary.children.length){for(const [label,icon] of kpis){const card=el('button');card.type='button';card.className='wa-kpi';card.dataset.filter=label;card.append(el('span',icon),el('strong','0'),el('small',label));card.onclick=()=>{filter.value=label;updateList()};summary.append(card)}}
+   kpis.forEach(([label,icon,n],i)=>{const card=summary.children[i];card.querySelector('strong').textContent=String(n);card.setAttribute('aria-label',label+': '+n);card.classList.toggle('active',filter.value===label)});
+   for(const b of tabs.children){b.classList.toggle('active',b.dataset.filter===filter.value);b.setAttribute('aria-pressed',String(b.dataset.filter===filter.value))}
    const latest=new Map();for(const m of currentMessages)latest.set(m.recipient,m);
    const matches=contacts.filter(c=>{
     const last=latest.get(c.phone),state=visibleState(c),choice=filter.value;
     const hit=choice==='Todas'||choice==='Pendientes de respuesta'&&last?.direction==='inbound'||choice==='Esperando asesor'&&state==='human'||choice==='En atención humana'&&state==='assigned'||choice==='Chatbot activo'&&state==='auto'||choice==='Pausadas'&&state==='timed'||choice==='Finalizadas'&&state==='closed';
     return hit&&(contactTitle(c)+' '+c.phone+' '+(c.company_name||'')+' '+(c.store_name||'')+' '+(c.ticket_code||'')+' '+(c.owner_name||'')).toLowerCase().includes(search.value.trim().toLowerCase());
    }).sort((a,b)=>Number(visibleState(b)==='human')-Number(visibleState(a)==='human')||Number(latest.get(b.phone)?.at||0)-Number(latest.get(a.phone)?.at||0));
+   const listKey=JSON.stringify([matches,activeRecipient,sending,filter.value,currentMessages]);if(listKey===lastList)return;lastList=listKey;
+   const scroll=contactsList.scrollTop;
    const rows=matches.map(c=>{
     const item=el('button');item.type='button';item.className='wa-contact'+(c.phone===activeRecipient?' wa-selected':'');
     item.setAttribute('aria-pressed',String(c.phone===activeRecipient));
     const state=visibleState(c),last=latest.get(c.phone);
-    const title=el('strong',c.name||c.phone),info=el('small',[c.company_name||c.company,c.store_name||c.store,c.phone].filter(Boolean).join(' · ')),badge=el('span','● '+(stateNames[state]||'Sin iniciar'));badge.className='wa-state';badge.style.color=stateColors[state]||stateColors.new;
+    const avatar=el('span',initials(c));avatar.className='wa190-avatar';
+    const body=el('div');body.className='wa190-contact-body';const top=el('div');top.className='wa190-contact-top';
+    const title=el('strong',nameOf(c)),time=el('small',smallTime(last?.at));top.append(title,time);
+    const info=el('small',[c.company_name||c.company,c.store_name||c.store].filter(Boolean).join(' · ')||'Por identificar'),badge=el('span','● '+(stateNames[state]||'Sin iniciar'));badge.className='wa-state';badge.style.color=stateColors[state]||stateColors.new;
     const preview=el('small',last?String(last.text||'').slice(0,100):'Sin mensajes recientes');preview.className='wa-preview';
-    item.append(title,info,preview,badge);if(c.owner_name)item.append(el('small','👤 '+c.owner_name));if(c.priority&&c.priority!=='normal')item.append(el('small','⚠ '+c.priority));item.onclick=()=>selectContact(c.phone);item.disabled=sending;return item;
+    body.append(top,info,preview,badge);if(c.owner_name)body.append(el('small','👤 '+c.owner_name));if(c.priority&&c.priority!=='normal')body.append(el('small','⚠ '+c.priority));item.append(avatar,body);item.onclick=()=>selectContact(c.phone);item.disabled=sending;return item;
    });
-   contactsList.replaceChildren(...(rows.length?rows:[el('p','Sin conversaciones coincidentes')]));
+   contactsList.replaceChildren(...(rows.length?rows:[el('p','Sin conversaciones coincidentes')]));contactsList.scrollTop=scroll;
   }
   search.oninput=updateList;filter.onchange=updateList;
-  const casePanel=el('details');casePanel.className='wa-case';casePanel.open=true;
-  const caseSummary=el('summary','🎫 Datos y gestión de la conversación'),caseInfo=el('div'),caseActions=el('div'),caseNotes=el('div'),caseFeedback=el('p');
+  const casePanel=el('section');casePanel.className='wa-case wa190-details';let detailsOpen=true;
+  const caseSummary=el('div'),caseInfo=el('div'),caseActions=el('div'),caseNotes=el('div'),caseFeedback=el('p'),caseClose=el('button','×');caseSummary.className='wa190-detail-head';caseClose.type='button';caseClose.setAttribute('aria-label','Cerrar datos del cliente');caseSummary.append(el('h3','Datos del cliente'),caseClose);
   const take=el('button','👤 Tomar conversación'),assign=el('button','Asignar asesor'),assignees=el('select'),priority=el('select'),noteInput=el('textarea'),addNote=el('button','Guardar nota interna');
   const notesToggle=el('details');notesToggle.append(el('summary','📝 Notas internas'),caseNotes,noteInput,addNote);
   noteInput.placeholder='Nota interna (no se envía al cliente)';noteInput.maxLength=1000;
   for(const [value,label] of [['normal','Normal'],['alta','Alta'],['critica','Crítica']]){const o=el('option',label);o.value=value;priority.append(o)}
-  caseActions.append(take,assignees,assign,el('label','Prioridad'),priority);
+  caseActions.append(el('label','Prioridad'),priority,assignees,assign);take.className='wa190-primary';statusBar.append(take);
   casePanel.append(caseSummary,caseInfo,caseActions,notesToggle,caseFeedback);
   let caseRequest=0,caseData=null,caseDataRecipient='',caseDataAccount='';
   async function loadCase(){
@@ -136,7 +158,7 @@ JS = r"""
    try{
     await api('pilot/workspace/case','PUT',{account,recipient,action,...extra});
     if(panel!==container||recipient!==activeRecipient||account!==viewAccount)return;
-    if(action==='note')noteInput.value='';
+    if(action==='note'){noteInput.value='';noteDrafts.delete(draftKey())}
     caseFeedback.textContent='Cambios guardados';await refresh();await loadCase();
    }catch(e){caseFeedback.textContent=e.message}
   }
@@ -148,7 +170,10 @@ JS = r"""
   function renderCase(){
    const c=contacts.find(c=>c.phone===activeRecipient);
    casePanel.hidden=!c;if(!c)return;
-   caseInfo.replaceChildren(el('p','Empresa: '+(c.company_name||c.company||'Sin identificar')),el('p','Tienda: '+(c.store_name||c.store||'Sin identificar')),el('p','Ticket: '+(c.ticket_code||'Sin ticket asociado')),el('p','Asesor: '+(c.owner_name||'Sin asignar')));
+   const infoKey=JSON.stringify([c.phone,c.name,c.company_name,c.company,c.store_name,c.store,c.ticket_code,c.owner_name,c.position]);
+   if(caseInfo.dataset.key!==infoKey){caseInfo.dataset.key=infoKey;const profile=el('div');profile.className='wa190-profile';const avatar=el('span',initials(c));avatar.className='wa190-avatar';profile.append(avatar,el('strong',nameOf(c)),el('small','+'+c.phone));caseInfo.replaceChildren(profile);
+    for(const [label,value] of [['Empresa',c.company_name||c.company],['Tienda',c.store_name||c.store],['Ticket',c.ticket_code],['Asesor responsable',c.owner_name],['Puesto',c.position]]){const field=el('div');field.className='wa190-field';field.append(el('small',label),el('strong',value||(label==='Asesor responsable'?'Sin asignar':'Por identificar')));caseInfo.append(field)}
+   }
    take.hidden=!sendView||c.bot_mode!=='human'||Boolean(c.owner_id);
    assign.hidden=assignees.hidden=!adminView||c.bot_mode!=='human';
    const info=caseDataRecipient===activeRecipient&&caseDataAccount===viewAccount?caseData:null;
@@ -158,10 +183,10 @@ JS = r"""
     for(const u of choices){const option=el('option',u.name);option.value=String(u.id);assignees.append(option)}
    }
    assign.disabled=!choices.length;
-   priority.value=c.priority||'normal';priority.disabled=!sendView||Boolean(c.owner_id&&!c.owned_by_me);
+   if(document.activeElement!==priority)priority.value=c.priority||'normal';priority.disabled=!sendView||Boolean(c.owner_id&&!c.owned_by_me);
    noteInput.hidden=addNote.hidden=!sendView||Boolean(c.owner_id&&!c.owned_by_me);
    const notes=info?.notes||[];
-   caseNotes.replaceChildren(...(notes.length?notes.map(n=>{const row=el('div');row.className='wa-note';row.append(el('strong',n.author+' · '+new Date(n.at*1000).toLocaleString()),el('p',n.text));return row}):[el('p','Sin notas internas')]));
+   const notesKey=JSON.stringify([activeRecipient,notes]);if(notesKey!==lastNotes){lastNotes=notesKey;caseNotes.replaceChildren(...(notes.length?notes.map(n=>{const row=el('div');row.className='wa-note';row.append(el('strong',n.author+' · '+new Date(n.at*1000).toLocaleString()),el('p',n.text));return row}):[el('p','Sin notas internas')]))}
   }
   const form=el('section');form.hidden=true;form.style.cssText='border:1px solid var(--ps-line,#2b587f);padding:14px;border-radius:12px;margin-bottom:12px';
   const formTitle=el('h3','Nueva conversación'), formHelp=el('p','Selecciona un contacto del directorio para iniciar una conversación de trabajo. No se enviará nada hasta pulsar Enviar mensaje. Contacta únicamente a personas que hayan autorizado recibir mensajes.');
@@ -305,7 +330,7 @@ JS = r"""
    }catch(e){uploadStatus.textContent=e.message}finally{exportDirectory.disabled=false}
   };
   directoryPanel.append(directoryTitle,el('p','Encabezados: Número, Tienda, Puesto, Nombre, Notas. Máximo 2 MB. Las notas son opcionales.'),download,file,upload,exportDirectory,uploadStatus);
-  deleteAllHistory.className='danger';list.append(newChat,newContact,search,filter,contactsList,manage,directoryPanel,deleteAllHistory,el('p','Historial guardado en PostgreSQL; sin envíos masivos.'));
+  deleteAllHistory.className='danger';const listHead=el('div'),listTitle=el('div');listHead.className='wa190-list-head';listTitle.className='wa190-list-title';listTitle.append(el('h3','Conversaciones'),newChat);newChat.className='wa190-primary';listHead.append(listTitle,search,tabs,newContact);filter.hidden=true;list.append(listHead,filter,contactsList);list.classList.add('wa190-list');contactsList.classList.add('wa190-contacts');
   const alerts=el('details'),alertsTitle=el('summary','Alertas de funcionamiento');alertsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';
   const alertInfo=el('p','Alertas únicamente al número de prueba. Si el puente se desconecta, los avisos quedan pendientes hasta recuperar la conexión. No confirma entrega ni lectura.');
   const alertTarget=el('p','Consultando configuración...'),alertToggle=el('button','Activar alertas'),alertRefresh=el('button','Actualizar alertas'),alertList=el('div'),alertFeedback=el('p');
@@ -393,16 +418,23 @@ JS = r"""
   }
   activateBot.onclick=()=>changeBotMode('auto');pauseBot.onclick=()=>changeBotMode('timed');finishBot.onclick=()=>changeBotMode('closed');
   const settings=el('details');const settingsTitle=el('summary','⚙ Configuración de WhatsApp (administración)');settingsTitle.style.cssText='cursor:pointer;font-weight:600;padding:12px 0';settings.append(settingsTitle,connection,permissions,botSettings,alerts);
-  settings.hidden=!adminView;
+  settings.hidden=!adminView;settings.className='wa190-settings';settingsTitle.textContent='⚙ Configuración de WhatsApp · Cerrar ×';settings.append(manage,directoryPanel,deleteAllHistory);const gear=el('button','⚙');gear.type='button';gear.title='Configuración de WhatsApp';gear.setAttribute('aria-label',gear.title);gear.hidden=!adminView;gear.onclick=()=>{settings.open=!settings.open};header.append(gear);
   for(const n of [manage,directoryPanel,deleteAllHistory,deleteConversation])n.hidden=!adminView;
   for(const n of [newChat,newContact,quick,input,send])n.hidden=!sendView;
   if(!adminView)header.append(el('span',sendView?'Envío autorizado':'Solo lectura'));
   const layout=el('div');layout.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px;align-items:start';
   const scopedStyle=el('style');scopedStyle.textContent='#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(230px,1fr) minmax(0,2.2fr)!important}@media(max-width:1100px){#phygitalWhatsAppWorkspace .wa-layout{grid-template-columns:minmax(0,1fr)!important}}#phygitalWhatsAppWorkspace [hidden]{display:none!important}#phygitalWhatsAppWorkspace p{margin:4px 0}#phygitalWhatsAppWorkspace h2,#phygitalWhatsAppWorkspace h3{margin:4px 0 8px}';scopedStyle.textContent+=' #phygitalWhatsAppWorkspace .wa-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px} #phygitalWhatsAppWorkspace .wa-kpi{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:14px;background:var(--ps-panel,#0b1d31);border:1px solid var(--ps-line,#1c3b59);color:var(--ps-text,#eef6ff)} #phygitalWhatsAppWorkspace .wa-kpi strong{font-size:25px} #phygitalWhatsAppWorkspace .wa-kpi span{font-size:12px} #phygitalWhatsAppWorkspace .wa-contact{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:5px;width:100%;padding:12px;background:var(--ps-panel2,#122d49);color:var(--ps-text,#eef6ff);border:1px solid var(--ps-line,#1c3b59);white-space:normal} #phygitalWhatsAppWorkspace .wa-contact small{color:var(--ps-muted,#8eacc8);overflow-wrap:anywhere} #phygitalWhatsAppWorkspace .wa-contact.wa-selected{border-color:var(--ps-blue,#2196ff);box-shadow:inset 3px 0 var(--ps-blue,#2196ff)} #phygitalWhatsAppWorkspace .wa-state{font-weight:650;font-size:11px} #phygitalWhatsAppWorkspace .wa-case{margin-top:12px;border:1px solid var(--ps-line);border-radius:12px;padding:12px;background:var(--ps-panel)} #phygitalWhatsAppWorkspace .wa-case summary{cursor:pointer;font-weight:650;margin-bottom:8px} #phygitalWhatsAppWorkspace .wa-case button,#phygitalWhatsAppWorkspace .wa-case select{margin:4px} #phygitalWhatsAppWorkspace .wa-note{padding:8px;border-bottom:1px solid var(--ps-line);white-space:pre-wrap;overflow-wrap:anywhere} #phygitalWhatsAppWorkspace .wa-preview{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} @media(max-width:850px){#phygitalWhatsAppWorkspace .wa-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}';layout.className='wa-layout';
-  const right=el('div');right.append(editor,form,chat,casePanel);
-  layout.append(list,right);container.append(scopedStyle,header,summary,settings,layout);
-  settings.open=false;
-  send.onclick=async()=>{if(sending||!canSend()||!input.value.trim())return;const target=activeRecipient,text=input.value,accountAtSend=viewAccount;sending=true;send.disabled=true;newChat.disabled=true;updateList();try{await api('pilot/send','POST',{text,recipient:target,account:accountAtSend});if(activeRecipient===target&&input.value===text)input.value='';await refresh()}catch(e){status.textContent=e.message;settings.open=true}finally{sending=false;send.disabled=!canSend();newChat.disabled=!sendView||!connected;updateList()}};
+  const right=el('div');right.className='wa190-center';right.append(editor,form,chat);
+  layout.append(list,right,casePanel);container.append(scopedStyle,header,summary,layout,settings);
+  function setDetails(open){detailsOpen=open;layout.classList.toggle('wa190-no-details',!open);showDetails.setAttribute('aria-expanded',String(open));if(open)loadCase()}
+  showDetails.onclick=()=>setDetails(!detailsOpen);caseClose.onclick=()=>setDetails(false);
+  settings.open=false;header.classList.add('wa190-header');
+  const subtitle=el('small','WhatsApp Business · Centro de soporte');subtitle.className='wa190-subtitle';heading.append(subtitle);
+  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-190'));container.append(foot);
+  if(matchMedia('(max-width:1000px)').matches)setDetails(false);
+  input.placeholder='Escribe un mensaje…';input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)send.click()}});
+  notesToggle.open=true;
+  send.onclick=async()=>{if(sending||!canSend()||!input.value.trim())return;const target=activeRecipient,text=input.value,accountAtSend=viewAccount;sending=true;send.disabled=true;newChat.disabled=true;updateList();try{await api('pilot/send','POST',{text,recipient:target,account:accountAtSend});if(activeRecipient===target&&input.value===text){input.value='';drafts.delete(draftKey(target))}await refresh()}catch(e){botFeedback.textContent=e.message}finally{sending=false;send.disabled=!canSend();newChat.disabled=!sendView||!connected;updateList()}};
   let photoObserver=null,photoUrls=new Set(),photoAbort=new AbortController();
   releasePhotos=()=>{
    photoAbort.abort();photoAbort=new AbortController();photoObserver?.disconnect();photoObserver=null;
@@ -442,7 +474,7 @@ JS = r"""
   document.querySelectorAll('.ps-side .nav button').forEach(b=>b.classList.remove('ps-active'));
   button?.classList.add('ps-active');button?.setAttribute('aria-current','page');
   observer=new MutationObserver(()=>{if(panel===container&&!host.contains(container))close()});observer.observe(host,{childList:true});
-  function resetHistory(){historyGeneration++;historyRows=[];historyFor='';historyRevision='';nextBefore=null;lastTranscript='';older.hidden=true}
+  function resetHistory(){historyGeneration++;historyRows=[];historyFor='';historyRevision='';nextBefore=null;lastTranscript='';older.hidden=true;releasePhotos();transcript.replaceChildren();newMessages.hidden=true}
   async function removeHistory(recipient='',cursor=null){
    if(!adminView||deletingHistory||sending||!viewAccount)return;
    const account=viewAccount;
@@ -491,23 +523,27 @@ JS = r"""
     pauseBot.disabled=botBusy||!selected||botMode==='human'||ownedElsewhere;
     finishBot.disabled=botBusy||!selected||botMode==='closed'||ownedElsewhere;
     contactLabel.textContent=selected?contactTitle(selected)+' · '+selected.phone+(selected.notes?' · Notas: '+selected.notes:''):'Selecciona un contacto autorizado';
-    chatTitle.textContent=selected?selected.name:'Conversación';renderCase();
+    chatTitle.textContent=nameOf(selected);chatAvatar.textContent=selected?initials(selected):'–';renderCase();
     send.disabled=!canSend()||sending;input.disabled=!canSend();quick.disabled=!canSend();
     mode.textContent=ownedElsewhere?'Atención a cargo de '+selected.owner_name:!sendView?'Solo lectura':selected?.bot_mode==='human'&&!selected.owner_id?'Toma la conversación antes de responder':canSend()?'Puedes responder · Historial guardado':'Sin permiso de envío o WhatsApp desconectado';
     deleteConversation.disabled=deletingHistory||sending||!activeRecipient;deleteAllHistory.disabled=deletingHistory||sending||!viewAccount;
     const messages=historyFor===activeRecipient?historyRows:[];
     const fingerprint=JSON.stringify([activeRecipient,messages]);
     if(fingerprint!==lastTranscript){
-     releasePhotos();
+     const previousTop=transcript.scrollTop,previousHeight=transcript.scrollHeight,nearBottom=previousHeight-previousTop-transcript.clientHeight<90;const firstView=!lastTranscript;const anchor=[...transcript.children].find(n=>n.dataset?.cursor&&n.offsetTop+n.offsetHeight>=previousTop);const anchorId=anchor?.dataset.cursor,anchorOffset=anchor?anchor.offsetTop-previousTop:0;
+     const existing=new Map([...transcript.children].filter(n=>n.dataset?.cursor).map(n=>[n.dataset.cursor,n]));
      const labels={received:'Recibido',queued:'En cola',dispatching:'Enviando',accepted_by_client:'Aceptado por WhatsApp; entrega no confirmada',unconfirmed:'Sin confirmar'};
      const rows=messages.map(m=>{
-      const bubble=el('div');const outgoing=m.direction==='outbound';
+      const key=String(m.cursor),old=existing.get(key),outgoing=m.direction==='outbound';const messageKey=JSON.stringify([m.text,m.photo,m.direction]);if(old&&old.dataset.messageKey===messageKey){old.querySelector('.wa190-message-meta').textContent=(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString();const remove=old.querySelector('.wa190-delete-message');if(remove)remove.disabled=['queued','dispatching'].includes(m.status);return old}
+      const bubble=el('div');bubble.dataset.cursor=key;bubble.dataset.messageKey=messageKey;bubble.className='wa190-message'+(outgoing?' out':'');
       bubble.style.cssText='align-self:'+(outgoing?'flex-end':'flex-start')+';max-width:85%;background:'+(outgoing?'#0d4939':'#122d49')+';color:#eef6ff'+';border-radius:12px;padding:10px 12px;overflow-wrap:anywhere;white-space:pre-wrap';
-      const meta=el('small',(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString());meta.style.cssText='display:block;color:#b7d4e4;margin-top:5px';
-      const remove=el('button','Eliminar mensaje');remove.hidden=!adminView;remove.className='danger';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text));if(m.photo)bubble.append(showPhoto(m,activeRecipient,viewAccount));bubble.append(meta,remove);return bubble;
+      const meta=el('small',(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString());meta.className='wa190-message-meta';
+      const remove=el('button','Eliminar mensaje');remove.hidden=!adminView;remove.className='danger wa190-delete-message';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text));if(m.photo)bubble.append(showPhoto(m,activeRecipient,viewAccount));bubble.append(meta,remove);return bubble;
      });
-     transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes.')]));
-     lastTranscript=fingerprint;transcript.scrollTop=transcript.scrollHeight;
+     const nextSet=new Set(rows);for(const n of [...transcript.children])if(!nextSet.has(n)){for(const img of n.querySelectorAll('img')){if(photoUrls.has(img.src)){URL.revokeObjectURL(img.src);photoUrls.delete(img.src)}}n.remove()}
+     if(rows.length){rows.forEach((row,i)=>{if(transcript.children[i]!==row)transcript.insertBefore(row,transcript.children[i]||null)})}else transcript.append(el('p','Todavía no hay mensajes.'));
+     lastTranscript=fingerprint;
+     if(firstView||nearBottom){transcript.scrollTop=transcript.scrollHeight;newMessages.hidden=true}else{const saved=[...transcript.children].find(n=>n.dataset.cursor===anchorId);transcript.scrollTop=saved?saved.offsetTop-anchorOffset:previousTop;newMessages.hidden=false}
     }
   }
   let refreshing=false;
@@ -516,18 +552,19 @@ JS = r"""
    refreshing=true;
    try{const d=await api('pilot/status');if(panel!==container)return;if(d.access_mode!==accessMode){close();return}
     status.textContent='Estado: '+({disabled:'Deshabilitado por seguridad',offline:'Desconectado',initializing:'Iniciando',qr:'Escanea el QR',approval_pending:'Esperando autorización del administrador',ready:'Conectado',error:'Error de conexión'}[d.connection]||d.connection)+(d.runtime_available?'':' | Runtime pendiente')+(d.recipient?' | Alertas: '+d.recipient:'')+' | Puente Android sin cambios'+(d.diagnostic?' | Diagnóstico: '+({initialization_timeout:'Tiempo de inicio agotado. Reintenta la vinculación.',initialization_failed:'No se pudo iniciar el navegador interno.'}[d.diagnostic]||d.diagnostic):'')+(d.exit_code!=null?' ('+d.exit_code+')':'');
-    const nextAccount=d.account||'';if(viewAccount!==nextAccount){viewAccount=nextAccount;activeRecipient='';input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory()}
+    const nextAccount=d.account||'';if(viewAccount!==nextAccount){drafts.clear();noteDrafts.clear();viewAccount=nextAccount;activeRecipient='';input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory()}
     const nextApproval=d.approval_id||'';if(approvalId!==nextApproval){approvalId=nextApproval;confirmNumber.value='';approvalFeedback.textContent=''}
     candidate=d.pending_account||'';approval.hidden=!approvalId||!candidate;detected.textContent='Cuenta detectada: +'+candidate;confirmLink.disabled=approving||!approvalId;if(!approval.hidden)settings.open=true;
     start.disabled=!d.enabled||!d.runtime_available||d.server_worker;start.textContent=d.connection==='error'&&!d.server_worker?'Reintentar vinculación':'Vincular WhatsApp';stop.disabled=!d.enabled;connected=Boolean(d.connected);contacts=d.contacts||[];currentMessages=d.messages||[];botEnabled=Boolean(d.automatic_replies);
-    if(!contacts.some(c=>c.phone===activeRecipient)){activeRecipient=contacts[0]?.phone||'';input.value='';caseData=null;noteInput.value='';caseFeedback.textContent='';resetHistory()}
+    if(!contacts.some(c=>c.phone===activeRecipient)){rememberDraft();activeRecipient=contacts[0]?.phone||'';caseData=null;restoreDraft();caseFeedback.textContent='';resetHistory()}
     send.disabled=!canSend()||sending;newChat.disabled=!connected||sending;compose.disabled=!connected||sending;
     if(alerts.open&&Date.now()-alertAt>=15000)await loadAlerts();
     connectionChip.textContent=connected?'● Conectado':({qr:'Escanea el QR',approval_pending:'Autorización pendiente',initializing:'Iniciando',error:'Error de conexión',disabled:'Deshabilitado'}[d.connection]||'Desconectado');connectionChip.style.color=connected?'#79f0b3':'#f2b940';
-    updateList();renderChat();if(activeRecipient){await loadHistory();if(casePanel.open)await loadCase()}heading.textContent='💬 Bandeja de atención';if(!connected)settings.open=true;
+    updateList();renderChat();if(activeRecipient){await loadHistory();if(detailsOpen)await loadCase()}
     qr.style.cssText='width:240px;max-width:100%;align-self:center;background:white;padding:8px';qr.hidden=!d.qr;if(d.qr)qr.src=d.qr;else qr.removeAttribute('src');
-   }catch(e){connected=false;connectionChip.textContent='Error de conexión';status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;approval.hidden=true;approvalId='';settings.open=true}finally{refreshing=false}
+   }catch(e){connected=false;connectionChip.textContent='Error de conexión';status.textContent=e.message;send.disabled=true;newChat.disabled=true;compose.disabled=true;qr.hidden=true;approval.hidden=true;approvalId=''}finally{refreshing=false}
   }
+  container.addEventListener('wa190:select',event=>{const options=event.detail||{};if(typeof options.filter==='string'&&Array.from(filter.options).some(o=>o.value===options.filter))filter.value=options.filter;if(typeof options.recipient==='string'&&contacts.some(c=>c.phone===options.recipient))selectContact(options.recipient);updateList()});
   await refresh();
   if(panel===container){
    if(typeof options.filter==='string'&&Array.from(filter.options).some(o=>o.value===options.filter))filter.value=options.filter;

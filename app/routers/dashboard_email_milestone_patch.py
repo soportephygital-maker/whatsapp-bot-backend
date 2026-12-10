@@ -335,10 +335,11 @@ def _html() -> str:
 @media(max-width:1000px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:minmax(140px,27%) minmax(0,1fr)}#case191Workspace .case191-right{position:absolute;right:0;top:0;bottom:0;width:min(300px,78%);box-shadow:0 8px 25px #0008;z-index:4}}
 @media(max-width:540px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:110px minmax(0,1fr)}#case191Workspace .case191-avatar{display:none}#case191Workspace .case191-contact{grid-template-columns:1fr}#case191Workspace .case191-chat-head,#case191Workspace .case191-left-head{padding:7px}#case191Workspace #chatBox{padding:8px!important}#case191Workspace .case191-composer{padding:6px}#case191Workspace #sendReply{padding:7px!important}}
 </style></head>''', 1)
-    html = html.replace('</head>', '<style id="history192Style">.history192-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:18px}.history192-card{display:flex!important;flex-direction:column;align-items:flex-start;text-align:left;padding:20px!important;gap:9px;border-radius:16px!important;min-height:210px;background:linear-gradient(145deg,#102e49,#0a2036)!important}.history192-card strong{font-size:19px}.history192-avatar{display:grid;place-items:center;width:48px;height:48px;border-radius:13px;background:#194b76;color:#d7eeff;font-weight:750}.history192-count{font-size:32px;font-weight:750;color:#86cdff}.history192-card small{color:#a8c4db}.history192-open{color:#87cfff;font-weight:650;margin-top:auto}.case192-media img{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px;cursor:pointer}.case192-media button{font-size:12px;padding:5px 8px!important;margin-top:5px!important}.case192-media{margin:8px 0;color:#b8d1e4}</style></head>')
+    html = html.replace('</head>', '<style id="history192Style">.history192-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:18px}.history192-card{display:flex!important;flex-direction:column;align-items:flex-start;text-align:left;padding:20px!important;gap:9px;border-radius:16px!important;min-height:210px;background:linear-gradient(145deg,#102e49,#0a2036)!important}.history192-card strong{font-size:19px}.history192-avatar{display:grid;place-items:center;width:48px;height:48px;border-radius:13px;background:#194b76;color:#d7eeff;font-weight:750}.history192-count{font-size:32px;font-weight:750;color:#86cdff}.history192-card small{color:#a8c4db}.history192-open{color:#87cfff;font-weight:650;margin-top:auto}.case192-media img{display:block;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px;cursor:pointer}.case192-media button{font-size:12px;padding:5px 8px!important;margin-top:5px!important}.case192-media{margin:8px 0;color:#b8d1e4}.history192-list{display:grid;gap:10px;margin-top:14px}.history192-record{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px;border:1px solid #28516f;border-radius:12px;background:#0a2239}.history192-record[hidden]{display:none!important}.history192-record>div:first-child{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}.history192-record>button,.history192-record .toolbar button{width:auto!important}.history192-record .toolbar{display:flex;gap:6px;flex-wrap:wrap}</style></head>')
     # Normalize inherited version labels and the cache-busting URL after all wrappers.
     html = re.sub(r'UI \d{4}\.\d{2}\.\d{2}-\d+', f'UI {UI_VERSION}', html)
-    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}', html)
+    html = re.sub(r'/dashboard\.js\?v=[\w.\-]+', f'/dashboard.js?v={UI_VERSION}-r2', html)
+    html = html.replace('<body>', f'<body data-phygital-ui="{UI_VERSION}">', 1)
     return html
 
 
@@ -721,9 +722,38 @@ const history192Original=conv;
 conv=async function(companyId=null){
  if(!psHas('view_conversations'))return err('No tienes permiso para consultar conversaciones.');
  const generation=++history192Generation,token=localStorage.getItem(TK),host=$('content');
- if(companyId!==null){history192Company=Number(companyId);await history192Original(companyId);
+ if(companyId!==null){
+ history192Company=Number(companyId);await history192Original(companyId);
  if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
- const back=case191Node('button','','← Todas las empresas');back.type='button';back.style.width='auto';back.onclick=()=>conv();host.prepend(back);return}
+ const back=case191Node('button','','← Todas las empresas');back.type='button';back.style.width='auto';back.onclick=()=>conv();host.prepend(back);
+ try{
+ const [rows,companies]=await Promise.all([api('/api/conversaciones?company_id='+encodeURIComponent(companyId)),api('/api/empresas/listar')]);
+ if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
+ const company=companies.find(c=>Number(c.id)===Number(companyId));if(!company)throw Error('Empresa no disponible');
+ const scoped=rows.filter(r=>Number(r.company_id)===Number(companyId));
+ let tickets=[];try{tickets=await api('/api/tickets?company_id='+encodeURIComponent(companyId))}catch(_){}
+ if(generation!==history192Generation||LIVE_VIEW!=='conv'||token!==localStorage.getItem(TK))return;
+ const root=case191Node('section','history192');root.id='history192Detail';
+ root.append(case191Node('h2','',company.nombre+' · Historial'),case191Node('p','muted',scoped.length+' conversaciones recientes, incluidas las finalizadas.'));
+ const search=case191Node('input');search.placeholder='Buscar contacto, tienda, teléfono o ticket…';root.append(search);
+ const list=case191Node('div','history192-list');root.append(list);
+ const previous=new Map([...host.querySelectorAll('.row[data-conv]')].map(n=>[Number(n.dataset.conv),n]));
+ const ticketById=new Map((Array.isArray(tickets)?tickets:[]).filter(t=>scoped.some(r=>Number(r.id)===Number(t.conversation_id))).map(t=>[Number(t.conversation_id),t]));
+ for(const row of scoped){
+ const t=ticketById.get(Number(row.id))||{},node=case191Node('div','history192-record');
+ const identity=case191Node('div','');identity.append(case191Node('strong','',row.customer_name||row.contact_name||case191Number(row)||row.wa_user_id||'Conversación #'+row.id),case191Node('small','muted',[t.store_name,t.code,row.status==='closed'?'Finalizada':row.status].filter(Boolean).join(' · ')));
+ const open=case191Node('button','','Abrir chat →');open.type='button';open.onclick=()=>openChat(Number(row.id));
+ node.append(identity,open);
+ const original=previous.get(Number(row.id));if(original){const controls=original.querySelector('.toolbar');if(controls){controls.querySelector('.open-human-chat')?.remove();node.append(controls)}}
+ node.dataset.search=[company.nombre,row.wa_user_id,row.customer_name,row.contact_name,row.status,t.store_name,t.code,row.id].join(' ').toLowerCase();
+ list.append(node);
+ }
+ if(!scoped.length)list.append(case191Node('p','muted','No hay conversaciones registradas para esta empresa.'));
+ search.oninput=()=>{const q=search.value.trim().toLowerCase();for(const row of list.querySelectorAll('.history192-record'))row.hidden=!row.dataset.search.includes(q)};
+ host.replaceChildren(back,root);if(typeof psPermissionSweep==='function')psPermissionSweep();
+ }catch(e){if(generation===history192Generation&&LIVE_VIEW==='conv'&&token===localStorage.getItem(TK))host.append(case191Node('p','muted',e.message))}
+ return;
+ }
  history192Company=null;LIVE_VIEW='conv';LIVE_CHAT_ID=null;
  host.replaceChildren(case191Node('h2','','Historial por empresa'),case191Node('p','muted','Cargando empresas autorizadas…'));
  try{
@@ -743,11 +773,15 @@ conv=async function(companyId=null){
  search.oninput=draw;draw();host.replaceChildren(root);
  }catch(e){if(generation===history192Generation&&LIVE_VIEW==='conv'&&token===localStorage.getItem(TK))host.replaceChildren(case191Node('p','muted',e.message))}
 };
+// Bind the actual history menu directly, after all legacy navigation listeners.
+function history192Bind(){const b=$('navConv');if(!b)return;b.onclick=()=>{if(typeof markDashboardNavActive==='function')markDashboardNavActive('navConv');if(typeof rememberDashboardView==='function')rememberDashboardView('conv');conv()};}
+document.addEventListener('DOMContentLoaded',history192Bind);
+history192Bind();
 const history192Arrange=case191Arrange;
 case191Arrange=function(root,id,box,record,rows){
  const scope=record?.company_id;
  history192Arrange(root,id,box,record,rows.filter(x=>x.company_id===scope));
- const back=$('backChats');if(back&&history192Company!==null)back.onclick=()=>conv(history192Company);
+ const back=$('backChats');if(back&&history192Company!==null&&Number(history192Company)===Number(scope))back.onclick=()=>conv(history192Company);
 };
 const case192Urls=new Map();
 let case192MediaBusy=false,case192MediaScope='';

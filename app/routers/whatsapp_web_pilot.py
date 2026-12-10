@@ -9,6 +9,10 @@ import secrets
 import hmac
 import threading
 import logging
+import base64
+import binascii
+import warnings
+from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
@@ -16,7 +20,7 @@ from ..auth import get_current_user
 from ..services.user_access import allowed_company_ids
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
-from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message, SupportTicket, Store, ConversationChannel, HelpRequest
+from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, WhatsAppWebPhoto, Message, SupportTicket, Store, ConversationChannel, HelpRequest
 from datetime import datetime, timezone
 from io import BytesIO
 from zipfile import ZipFile
@@ -291,20 +295,68 @@ def configure_alerts(data: AlertConfig, _=Depends(require_super_admin)):
     return alert_status(None)
 
 
-def _message_dict(row):
-    return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
-            "recipient": row.recipient, "text": row.text, "status": row.status, "at": row.at}
+MAX_PHOTO_BYTES = 8 * 1024 * 1024
+MAX_PHOTO_B64 = 4 * ((MAX_PHOTO_BYTES + 2) // 3)
+MAX_PHOTO_PIXELS = 24_000_000
 
-def _save_message(row):
+def _normalize_photo(encoded):
+    """Decode and validate actual image bytes; never accept SVG/HTML or arbitrary MIME."""
+    if not encoded:
+        return None
+    try:
+        raw=base64.b64decode(encoded,validate=True)
+        if not raw or len(raw)>MAX_PHOTO_BYTES:
+            return None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error",Image.DecompressionBombWarning)
+            with Image.open(BytesIO(raw)) as img:
+                if img.format not in ("JPEG","PNG","WEBP") or img.width*img.height>MAX_PHOTO_PIXELS:
+                    return None
+                # Store a sanitized display copy: remove EXIF and cap large images.
+                img=ImageOps.exif_transpose(img)
+                img.thumbnail((2048,2048),Image.Resampling.LANCZOS)
+                if img.mode in ("RGBA","LA") or "transparency" in img.info:
+                    rgba=img.convert("RGBA")
+                    background=Image.new("RGB",rgba.size,"white")
+                    background.paste(rgba,mask=rgba.getchannel("A"))
+                    img=background
+                else:
+                    img=img.convert("RGB")
+                output=BytesIO()
+                img.save(output,format="JPEG",quality=88,optimize=True)
+                return output.getvalue()
+    except (ValueError, OSError, binascii.Error, Image.DecompressionBombError, Image.DecompressionBombWarning, UnidentifiedImageError):
+        return None
+
+def _photo_metadata(db,rows):
+    ids=[row.id for row in rows]
+    if not ids:
+        return {}
+    return {i:{"content_type":mime,"size_bytes":size} for i,mime,size in db.query(
+        WhatsAppWebPhoto.message_id,WhatsAppWebPhoto.content_type,WhatsAppWebPhoto.size_bytes
+    ).filter(WhatsAppWebPhoto.message_id.in_(ids)).all()}
+
+def _message_dict(row,photos=None):
+    photo=(photos or {}).get(row.id)
+    return {"id": row.message_key, "cursor": row.id, "direction": row.direction,
+            "recipient": row.recipient, "text": row.text, "status": row.status, "at": row.at,
+            "photo":photo}
+
+def _save_message(row,photo=None):
+    account=_account()
     with SessionLocal() as db:
-        db.add(WhatsAppPilotMessage(account=_account(), message_key=row["id"], direction=row["direction"],
-                   recipient=row["recipient"], text=row["text"], status=row["status"], at=row["at"]))
+        saved=WhatsAppPilotMessage(account=account, message_key=row["id"], direction=row["direction"],
+                   recipient=row["recipient"], text=row["text"], status=row["status"], at=row["at"])
+        db.add(saved)
         try:
+            db.flush()
+            if photo:
+                db.add(WhatsAppWebPhoto(message_id=saved.id,content_type="image/jpeg",size_bytes=len(photo),data=photo))
             db.commit()
         except IntegrityError:
             db.rollback()
             if row["direction"] == "inbound" and db.query(WhatsAppPilotMessage).filter_by(
-                    account=_account(), direction="inbound", message_key=row["id"]).first():
+                    account=account, direction="inbound", message_key=row["id"]).first():
                 return False
             raise
     return True
@@ -348,7 +400,8 @@ def _history_context():
                     WhatsAppPilotMessage.recipient).subquery()
         rows = db.query(WhatsAppPilotMessage).filter(WhatsAppPilotMessage.id.in_(db.query(newest.c.latest_id))).order_by(
                     WhatsAppPilotMessage.id.desc()).all()
-        previews = [_message_dict(row) for row in rows]
+        photos=_photo_metadata(db,rows)
+        previews = [_message_dict(row,photos) for row in rows]
     allowed = _authorized_contacts()
     contacts = {n:{**c,"can_send":True} for n,c in allowed.items()}
     if previews:
@@ -377,7 +430,8 @@ def history(recipient: str, before: int = 0, _=Depends(require_super_admin)):
             query = query.filter(WhatsAppPilotMessage.id < before)
         rows = query.order_by(WhatsAppPilotMessage.id.desc()).limit(101).all()
         page = rows[:100]
-        return {"account": account, "revision": _history_revision(db,account), "messages":[_message_dict(row) for row in reversed(page)],
+        photos=_photo_metadata(db,page)
+        return {"account": account, "revision": _history_revision(db,account), "messages":[_message_dict(row,photos) for row in reversed(page)],
                 "next_before":page[-1].id if len(rows)>100 else None}
 
 def _configured():
@@ -429,7 +483,9 @@ class LinkApproval(BaseModel):
 class Inbound(BaseModel):
     provider_id: str = Field(min_length=1, max_length=300)
     sender: str = Field(max_length=32)
-    text: str = Field(min_length=1, max_length=5000)
+    text: str = Field(default="", max_length=5000)
+    is_photo: bool = False
+    photo_b64: str = Field(default="",max_length=MAX_PHOTO_B64)
 
 class Outbound(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
@@ -481,6 +537,7 @@ def delete_history(data: HistoryDeletion, _=Depends(require_super_admin)):
                 query=query.filter_by(id=data.cursor)
             if query.filter(WhatsAppPilotMessage.status.in_(("queued","dispatching"))).first():
                 raise HTTPException(409,"Hay mensajes pendientes; espera a que terminen antes de eliminar")
+            db.query(WhatsAppWebPhoto).filter(WhatsAppWebPhoto.message_id.in_(query.with_entities(WhatsAppPilotMessage.id))).delete(synchronize_session=False)
             deleted=query.delete(synchronize_session=False)
             key="wa_history_revision_"+account
             setting=db.get(GlobalSetting,key)
@@ -832,13 +889,25 @@ def inbound(data: Inbound, _=Depends(_worker)):
         authorized = number in _authorized_contacts()
         if not authorized and not stores:
             return {"accepted": False, "reason": "outside_scope"}
+        if not data.is_photo and not data.text.strip():
+            return {"accepted":False,"reason":"empty_message"}
+        if data.photo_b64 and not data.is_photo:
+            return {"accepted":False,"reason":"invalid_media"}
         now=time.time()
-        if not _save_message({"id":data.provider_id,"direction":"inbound","recipient":number,"text":data.text,"status":"received","at":now}):
+        photo=_normalize_photo(data.photo_b64) if data.is_photo else None
+        body=data.text.strip()
+        if data.is_photo:
+            body=("📷 Fotografía recibida" if photo else "📷 Fotografía detectada · No se pudo recuperar la imagen") + ("\n"+body if body else "")
+        if not _save_message({"id":data.provider_id,"direction":"inbound","recipient":number,"text":body,"status":"received","at":now},photo=photo):
             return {"accepted":True,"duplicate":True}
         with SessionLocal() as db:
             thread=web_bot.register_inbound(db,account,number,now,admit=bool(stores and not authorized))
             mode=web_bot.effective_mode(thread,now)
             db.commit()
+        # A photograph is evidence, not a text answer to the decision tree.
+        # Do not advance a menu or unlock human support on a photo-only message.
+        if data.is_photo:
+            return {"accepted":True,"bot_mode":mode,"photo_saved":bool(photo)}
         if not stores or mode!="auto" or len(_jobs)>=100:
             return {"accepted":True,"bot_mode":mode}
         try:
@@ -1211,6 +1280,25 @@ def workspace_overview(user: User=Depends(get_current_user)):
                 "auto":sum(c.get("bot_mode")=="auto" for c in contacts) if snapshot.get("automatic_replies") else 0,
                 "tickets":sum(n for _,n in counts),"distribution":[{"company":name,"count":n} for name,n in sorted(counts)],
                 "pending":rows[:50]}
+
+@router.get("/workspace/photo/{cursor}")
+def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(get_current_user)):
+    _require_enabled()
+    with _lock:
+        _workspace_require(user)
+        number=_phone(recipient)
+        if account!=_account() or not re.fullmatch(r"52[0-9]{10}",number):
+            raise HTTPException(404,"Fotografía no encontrada")
+        with SessionLocal() as db:
+            row=db.query(WhatsAppWebPhoto).join(WhatsAppPilotMessage,
+                WhatsAppPilotMessage.id==WhatsAppWebPhoto.message_id).filter(
+                WhatsAppWebPhoto.message_id==cursor,WhatsAppPilotMessage.account==account,
+                WhatsAppPilotMessage.recipient==number).first()
+            if not row:
+                raise HTTPException(404,"Fotografía no encontrada")
+            return Response(row.data,media_type=row.content_type,headers={
+                "Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff",
+                "Content-Disposition":'inline; filename="foto.jpg"'})
 
 @router.get("/workspace/history")
 def workspace_history(recipient: str,before: int=0,user: User=Depends(get_current_user)):

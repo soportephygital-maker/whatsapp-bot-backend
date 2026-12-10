@@ -274,6 +274,11 @@ def _html() -> str:
 @media(max-width:1050px){.home185-columns{grid-template-columns:1fr}.home185-panel{min-height:300px}.home185-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ps-main:has(#phygitalHome185)>.ps-topbar{flex-wrap:wrap}.home185-panel h2{font-size:19px!important}}
 @media(max-width:820px){#app.phygital-role-shell{grid-template-columns:1fr}.ps-side{height:auto}.ps-main:has(#phygitalHome185)>.ps-topbar{align-items:stretch}.home185-kpis{gap:8px}.home185-panel{padding:16px}.home185-kpi{padding:13px!important}.home185-request{grid-template-columns:36px minmax(0,1fr) auto;gap:8px}.home185-avatar{width:36px;height:36px}.home185-primary{padding:8px!important}}
 </style></head>''', 1)
+    html=html.replace('</head>', '''<style>
+.ps-side .nav #navPermissions189{order:12}
+#permissions189 .perm189-card{background:var(--ps-panel,#0b1f35);border:1px solid var(--ps-line,#275272);border-radius:14px;padding:18px;margin:14px 0}
+.perm189-scroll{overflow:auto;max-width:100%}.perm189-table th,.perm189-table td{text-align:center!important;padding:12px!important;white-space:nowrap}.perm189-table th:first-child,.perm189-table td:first-child{text-align:left!important;white-space:normal;min-width:180px}.perm189-table input[type=checkbox]{width:20px!important;height:20px;accent-color:#18c788;cursor:pointer}.perm189-table button{width:auto!important}.perm189-yes{color:#42d6a0;font-size:20px;font-weight:800}.perm189-no{color:#ff7087;font-size:20px;font-weight:800}.perm189-config{color:#ffd166;font-size:12px}#permissions189 summary{cursor:pointer;padding:12px 0}#permissions189 select{max-width:430px}#permissions189 button{width:auto}
+</style></head>''', 1)
     return html
 
 
@@ -404,10 +409,10 @@ if(_openChat109){
 }
 
 /* UI185: real, compact operations home. No sample metrics. */
-let home185Busy=false,home185Boot=false,home185Rows=[],home185Timer=null;
+let home185Busy=false,home185Boot=false,home185Rows=[],home185Timer=null,home189InboxAccess=false;
 const home185Root=()=>document.getElementById('phygitalHome185');
 function home185Nav(id){const b=document.getElementById(id);if(b&&!b.hidden&&!b.classList.contains('h')&&!b.classList.contains('ps-permission-hidden'))b.click()}
-function home185Inbox(filter='Todas',recipient=''){document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
+function home185Inbox(filter='Todas',recipient=''){if(!home189InboxAccess){home185Nav(filter==='Esperando asesor'||filter==='Todas'?'navHelp':'navConv');return}document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
 function home185FormatAge(at){if(!at)return 'Hora no disponible';const min=Math.max(0,Math.floor((Date.now()/1000-at)/60));return min<1?'Ahora':min<60?'Hace '+min+' min':min<1440?'Hace '+Math.floor(min/60)+' h':'Hace '+Math.floor(min/1440)+' d'}
 function home185List(){
  const root=home185Root();if(!root)return;
@@ -423,7 +428,7 @@ function home185List(){
   const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
   const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
   info.append(name,issue,meta);
-  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.onclick=()=>home185Inbox('Todas',r.recipient);
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):home185Nav('navHelp');
   item.append(avatar,info,button);host.append(item);
  }
 }
@@ -435,8 +440,9 @@ async function refreshHome185(){
  try{
   const d=await api('/api/whatsapp-web/pilot/workspace/overview');
   if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
-  for(const key of ['waiting','human','auto','tickets'])root.querySelector('[data-home-count="'+key+'"]').textContent=Number(d[key]||0);
-  root.querySelector('#home185Pending').textContent=Number(d.waiting||0)+' pendientes';
+  home189InboxAccess=Boolean(d.workspace_access);
+  for(const key of ['waiting','human','auto','tickets'])root.querySelector('[data-home-count="'+key+'"]').textContent=d[key]==null?'—':Number(d[key]);
+  root.querySelector('#home185Pending').textContent=d.waiting==null?'Sin permiso':Number(d.waiting)+' pendientes';
   home185Service('home185WA',d.connected,'Conectado','Desconectado');
   home185Service('home185Bot',d.bot_enabled,'Activo','Desactivado');
   home185Service('home185TopStatus',d.connected,'WhatsApp conectado','WhatsApp desconectado');
@@ -449,12 +455,12 @@ async function refreshHome185(){
   const max=Math.max(1,items.reduce((total,x)=>total+Number(x.count||0),0));
   if(!items.length){const msg=document.createElement('p');msg.className='home185-muted';msg.textContent='No hay tickets abiertos.';dist.append(msg)}
   for(const row of items){const line=document.createElement('div');line.className='home185-dist';const label=document.createElement('div');const title=document.createElement('span');title.textContent=row.company;const count=document.createElement('b');count.textContent=Number(row.count||0);label.append(title,count);const track=document.createElement('div');track.className='home185-track';const fill=document.createElement('i');fill.style.width=Math.min(100,Math.max(0,Number(row.count||0)*100/max))+'%';track.append(fill);line.append(label,track);dist.append(line)}
-  root.querySelector('#home185Error').textContent='';
+  root.querySelector('#home185Error').textContent=d.summary_source==='core'?'Resumen de empresas autorizadas · Sin acceso a la bandeja compartida. Chatbot activo: conversaciones abiertas del sistema.':'';
  }catch(e){
   if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
-  home185Rows=[];for(const n of root.querySelectorAll('[data-home-count]'))n.textContent='—';
+  home189InboxAccess=false;home185Rows=[];for(const n of root.querySelectorAll('[data-home-count]'))n.textContent='—';
   root.querySelector('#home185Pending').textContent='Sin datos';
-  root.querySelector('#home185Requests').textContent='La bandeja compartida no está disponible para esta sesión. Puedes consultar las solicitudes desde el menú, según tus permisos.';
+  root.querySelector('#home185Requests').textContent='No fue posible consultar el resumen. Puedes acceder a las secciones autorizadas desde el menú.';
   root.querySelector('#home185Distribution').replaceChildren();
   for(const id of ['home185WA','home185Bot','home185TopStatus']){const n=document.getElementById(id);if(n){n.textContent='● Sin verificar';n.className='home185-status off'}}
   for(const id of ['home185BellCount','home185NavBadge']){const n=document.getElementById(id);if(n)n.textContent='—'}
@@ -483,7 +489,7 @@ renderGeneralDashboard=async function(){
  try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
  const content=document.getElementById('content');if(!content)return;
  err('');
- content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-188</span></div></section>';
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-189</span></div></section>';
  const root=home185Root();
  root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
  root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
@@ -504,6 +510,62 @@ document.addEventListener('DOMContentLoaded',()=>{
  if(nav)new MutationObserver(()=>installHome185Chrome()).observe(nav,{childList:true,subtree:true});
  home185Timer=setInterval(()=>{if(home185Root())refreshHome185()},10000);
 });
+
+
+/* UI189: permission matrix, exclusively primary administrator. */
+function installPermissions189(){
+ const nav=document.querySelector('.ps-side .nav');let b=document.getElementById('navPermissions189');
+ if(!psIsSuperAdmin()){b?.remove();return}
+ if(!nav||b)return;
+ b=document.createElement('button');b.id='navPermissions189';b.type='button';b.innerHTML='<span>🔐</span><span>Permisos</span>';b.onclick=renderPermissions189;nav.append(b);
+}
+function permissionMark189(value){return value===null?'<span class="perm189-config">Configurable</span>':value?'<span class="perm189-yes" title="Permitido">✓</span>':'<span class="perm189-no" title="No permitido">✕</span>'}
+async function renderPermissions189(){
+ if(!psIsSuperAdmin())return;
+ LIVE_VIEW='permissions';LIVE_CHAT_ID=null;markDashboardNavActive('navPermissions189');
+ const host=$('content'),token=localStorage.getItem(TK);if(!host)return;
+ host.innerHTML='<section id="permissions189"><h2>🔐 Permisos</h2><p class="muted">Consultando permisos reales...</p></section>';
+ const root=$('permissions189');
+ try{
+  const [catalog,users,wa]=await Promise.all([api('/api/access-control/catalog'),api('/api/access-control/users'),api('/api/whatsapp-web/pilot/workspace/users')]);
+  if($('permissions189')!==root||token!==localStorage.getItem(TK)||!psIsSuperAdmin())return;
+  const roles=['admin','gerente','operador','lector'],labels=['Super Admin','Gerente','Operador','Lector'];
+  const header='<thead><tr><th>Función</th>'+labels.map(r=>'<th>'+r+'</th>').join('')+'</tr></thead>';
+  const rows=[
+    ['Indicadores generales',[true,true,true,true]],['Estado del servicio',[true,true,true,true]],
+    ['Tickets de empresas autorizadas',[true,true,true,true]],['Solicitudes autorizadas',[true,true,true,true]],
+    ['Leer WhatsApp',[true,null,null,null]],['Enviar WhatsApp',[true,null,null,false]],['Vincular WhatsApp',[true,false,false,false]]
+  ];
+  const matrix='<table class="perm189-table">'+header+'<tbody>'+rows.map(([label,values])=>'<tr><td>'+esc(label)+'</td>'+values.map(v=>'<td>'+permissionMark189(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+  const catalogRows=catalog.permissions.map(p=>'<tr><td>'+esc(p.label)+'</td>'+roles.map(role=>'<td>'+permissionMark189(role==='admin'||Boolean(catalog.role_templates[role]?.[p.key]))+'</td>').join('')+'</tr>').join('');
+  root.innerHTML='<h2>🔐 Permisos</h2><p class="muted">Control central de accesos · Solo Super Admin</p><div class="perm189-card"><h3>Permisos por rol</h3><p class="muted">Reglas generales. Los datos operativos respetan las empresas y permisos de cada usuario.</p><div class="perm189-scroll">'+matrix+'</div><details><summary>Ver permisos predeterminados de todas las funciones</summary><div class="perm189-scroll"><table class="perm189-table">'+header+'<tbody>'+catalogRows+'</tbody></table></div><p class="muted">Los permisos individuales pueden diferir de la plantilla.</p></details></div><div class="perm189-card"><h3>WhatsApp · Configuración individual</h3><p class="muted">Marca o desmarca lectura y envío. Vinculación reservada al Super Admin. La bandeja compartida requiere acceso a todas las empresas.</p><div class="perm189-scroll"><table class="perm189-table"><thead><tr><th>Usuario</th><th>Rol</th><th>Leer</th><th>Enviar</th><th>Vincular</th><th>Estado efectivo</th><th>Guardar</th></tr></thead><tbody id="perm189WhatsApp"></tbody></table></div></div><div class="perm189-card"><h3>Permisos individuales del dashboard</h3><p class="muted">Selecciona un usuario y ajusta las funciones. No cambia su rol ni empresas asignadas.</p><select id="perm189User"></select><div id="perm189Details" class="perm189-scroll"></div><button id="perm189Save" type="button">Guardar permisos del usuario</button><p id="perm189Result" role="status"></p></div>';
+  const tb=root.querySelector('#perm189WhatsApp');
+  const adminRow=document.createElement('tr');adminRow.innerHTML='<td>admin</td><td>Super Admin</td><td>'+permissionMark189(true)+'</td><td>'+permissionMark189(true)+'</td><td>'+permissionMark189(true)+'</td><td>Completo</td><td>Protegido</td>';tb.append(adminRow);
+  for(const u of wa.users){
+   const tr=document.createElement('tr'),name=document.createElement('td'),role=document.createElement('td');name.textContent=u.username;role.textContent=u.role;
+   const cell=()=>document.createElement('td'),readCell=cell(),sendCell=cell(),linkCell=cell(),state=cell(),action=cell();
+   const read=document.createElement('input'),send=document.createElement('input');read.type=send.type='checkbox';
+   read.setAttribute('aria-label','Leer WhatsApp: '+u.username);send.setAttribute('aria-label','Enviar WhatsApp: '+u.username);
+   read.checked=u.configured_mode==='read'||u.configured_mode==='send';send.checked=u.configured_mode==='send'&&u.role!=='lector';
+   read.disabled=!u.active||!u.scope_ok;send.disabled=read.disabled||u.role==='lector';
+   read.onchange=()=>{if(!read.checked)send.checked=false};send.onchange=()=>{if(send.checked)read.checked=true};
+   readCell.append(read);sendCell.append(send);linkCell.innerHTML=permissionMark189(false);
+   state.textContent=!u.active?'Inactivo':!u.scope_ok?'Empresas limitadas':({off:'Desactivado',read:'Solo lectura',send:'Lectura y envío'}[u.mode]||'Desactivado');
+   const save=document.createElement('button');save.type='button';save.textContent=read.disabled?'Retirar permiso':'Guardar';save.disabled=read.disabled&&u.configured_mode==='off';
+   save.onclick=async()=>{save.disabled=true;try{const mode=read.disabled?'off':send.checked?'send':read.checked?'read':'off';await api('/api/whatsapp-web/pilot/workspace/users/'+u.id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode})});if($('permissions189')!==root)return;state.textContent=({off:'Desactivado',read:'Solo lectura',send:'Lectura y envío'}[mode]);state.textContent+=' · Guardado';if(read.disabled){read.checked=send.checked=false}else save.disabled=false}catch(e){state.textContent=e.message;save.disabled=false}};
+   action.append(save);tr.append(name,role,readCell,sendCell,linkCell,state,action);tb.append(tr);
+  }
+  const select=root.querySelector('#perm189User'),details=root.querySelector('#perm189Details'),save=root.querySelector('#perm189Save'),result=root.querySelector('#perm189Result');
+  for(const u of users){const o=document.createElement('option');o.value=String(u.id);o.textContent=u.username+' · '+u.role;select.append(o)}
+  function draw(){const u=users.find(x=>String(x.id)===select.value);details.replaceChildren();result.textContent='';save.disabled=!u;if(!u)return;
+   const table=document.createElement('table');table.className='perm189-table';table.innerHTML='<thead><tr><th>Función</th><th>Plantilla del rol</th><th>Permiso actual</th></tr></thead>';const body=document.createElement('tbody');
+   for(const p of catalog.permissions){const tr=document.createElement('tr'),label=document.createElement('td'),preset=document.createElement('td'),actual=document.createElement('td'),cb=document.createElement('input');label.textContent=p.label;preset.innerHTML=permissionMark189(Boolean(catalog.role_templates[u.role]?.[p.key]));cb.type='checkbox';cb.dataset.permission=p.key;cb.checked=Boolean(u.permissions[p.key]);cb.setAttribute('aria-label',p.label);actual.append(cb);tr.append(label,preset,actual);body.append(tr)}table.append(body);details.append(table)
+  }
+  select.onchange=draw;draw();
+  save.onclick=async()=>{const u=users.find(x=>String(x.id)===select.value);if(!u)return;const changes={};details.querySelectorAll('input[data-permission]').forEach(cb=>{const key=cb.dataset.permission;if(cb.checked!==Boolean(u.permissions[key]))changes[key]=cb.checked});if(!Object.keys(changes).length){result.textContent='No hay cambios pendientes.';return}save.disabled=select.disabled=true;try{const d=await api('/api/access-control/users/'+u.id+'/permissions',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({permissions:changes})});u.permissions=d.permissions;result.textContent='Permisos guardados correctamente.'}catch(e){result.textContent=e.message}finally{save.disabled=select.disabled=false}};
+ }catch(e){if($('permissions189')===root)root.textContent='No se pudieron consultar los permisos: '+e.message}
+}
+const _perm189Chrome=installHome185Chrome;installHome185Chrome=function(){_perm189Chrome();installPermissions189()};
 
 '''
     marker='\n})();'

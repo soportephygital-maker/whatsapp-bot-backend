@@ -381,7 +381,7 @@ client.on('loading_screen', () => {
 
 });
 
-console.log('[wa] Worker UI 187 iniciado');
+console.log('[wa] Worker UI 188 iniciado (socket compat 38eb45b)');
 let startupFinished = false;
 let startupFailed = false;
 async function failStartup(err) {
@@ -396,14 +396,29 @@ async function failStartup(err) {
 
  console.error(
   '[wa] Error de inicializacion:',
-  err?.name
+  err?.name || typeof err
  );
 
  console.error(
   '[wa] Detalle:',
-  String(err?.message || '').slice(0, 500)
+  String(err?.message || err || 'sin detalle').slice(0, 500)
  );
 
+ // Diagnostic only: no QR, cookies, messages, account identifiers or page HTML.
+ try {
+  if (client.pupPage && !client.pupPage.isClosed()) {
+   const probe = await Promise.race([
+    client.pupPage.evaluate(() => ({
+     loginRoute: location.pathname.startsWith('/login'),
+     hasVersion: Boolean(window.Debug?.VERSION),
+     hasModuleLoader: typeof window.require === 'function',
+     documentState: document.readyState
+    })),
+    new Promise(resolve => setTimeout(() => resolve({probe:'timeout'}), 3000))
+   ]);
+   console.log('[wa] Diagnostico de carga:', JSON.stringify(probe));
+  }
+ } catch (_) { console.log('[wa] Diagnostico de carga no disponible'); }
  // Report the failure, close Chromium without logging out, and allow
  // the administrator to try again. Do not repeatedly pair automatically.
  try { await api('status', {connection, qr, account, diagnostic}); } catch (_) {}

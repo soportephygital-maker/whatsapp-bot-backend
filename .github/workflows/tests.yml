@@ -21,3 +21,20 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt pytest
       - run: python -m pytest -q
+
+  worker-compat:
+    runs-on: ubuntu-latest
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      CI: 'true'
+    defaults:
+      run:
+        working-directory: whatsapp-worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run check
+      - run: node -e "const fs=require('fs'); const source=fs.readFileSync(require.resolve('whatsapp-web.js/src/Client.js'),'utf8'); if(!source.includes('WAWebBackendEventBus') || !source.includes('loginRoute')) process.exit(1); require('whatsapp-web.js')"

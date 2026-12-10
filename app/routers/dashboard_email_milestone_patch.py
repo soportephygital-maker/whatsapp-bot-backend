@@ -334,6 +334,109 @@ if(_openChat109){
     return out;
   };
 }
+
+/* UI185: real, compact operations home. No sample metrics. */
+let home185Busy=false,home185Boot=false,home185Rows=[],home185Timer=null;
+const home185Root=()=>document.getElementById('phygitalHome185');
+function home185Nav(id){const b=document.getElementById(id);if(b&&!b.hidden&&!b.classList.contains('h')&&!b.classList.contains('ps-permission-hidden'))b.click()}
+function home185Inbox(filter='Todas',recipient=''){document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
+function home185FormatAge(at){if(!at)return 'Hora no disponible';const min=Math.max(0,Math.floor((Date.now()/1000-at)/60));return min<1?'Ahora':min<60?'Hace '+min+' min':min<1440?'Hace '+Math.floor(min/60)+' h':'Hace '+Math.floor(min/1440)+' d'}
+function home185List(){
+ const root=home185Root();if(!root)return;
+ const q=String(document.getElementById('psSearch')?.value||'').trim().toLowerCase();
+ const rows=home185Rows.filter(r=>[r.name,r.company,r.store,r.ticket,r.issue,r.recipient].join(' ').toLowerCase().includes(q));
+ const host=root.querySelector('#home185Requests');host.replaceChildren();
+ if(!rows.length){const empty=document.createElement('div');empty.className='home185-empty';empty.textContent=q?'No hay solicitudes que coincidan con tu búsqueda.':'No hay solicitudes de asesor pendientes.';host.append(empty);return}
+ for(const r of rows){
+  const item=document.createElement('article');item.className='home185-request';
+  const avatar=document.createElement('span');avatar.className='home185-avatar';avatar.textContent=String(r.name||r.company||'SM').split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+  const info=document.createElement('div');info.className='home185-request-info';
+  const name=document.createElement('strong');name.textContent=r.company+' · '+r.store;
+  const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
+  const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
+  info.append(name,issue,meta);
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.onclick=()=>home185Inbox('Todas',r.recipient);
+  item.append(avatar,info,button);host.append(item);
+ }
+}
+function home185Service(id,on,yes,no){const node=document.getElementById(id);if(node){node.textContent='● '+(on?yes:no);node.className='home185-status '+(on?'on':'off')}}
+async function refreshHome185(){
+ const root=home185Root(),token=localStorage.getItem(TK);
+ if(!root||!token||home185Busy)return;
+ home185Busy=true;
+ try{
+  const d=await api('/api/whatsapp-web/pilot/workspace/overview');
+  if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
+  for(const key of ['waiting','human','auto','tickets'])root.querySelector('[data-home-count="'+key+'"]').textContent=Number(d[key]||0);
+  root.querySelector('#home185Pending').textContent=Number(d.waiting||0)+' pendientes';
+  home185Service('home185WA',d.connected,'Conectado','Desconectado');
+  home185Service('home185Bot',d.bot_enabled,'Activo','Desactivado');
+  home185Service('home185TopStatus',d.connected,'WhatsApp conectado','WhatsApp desconectado');
+  const badge=document.getElementById('home185BellCount');if(badge)badge.textContent=Number(d.waiting||0);
+  const navBadge=document.getElementById('home185NavBadge');if(navBadge)navBadge.textContent=Number(d.waiting||0);
+  home185Rows=Array.isArray(d.pending)?d.pending:[];
+  home185List();
+  const dist=root.querySelector('#home185Distribution');dist.replaceChildren();
+  const items=Array.isArray(d.distribution)?d.distribution:[];
+  const max=Math.max(1,items.reduce((total,x)=>total+Number(x.count||0),0));
+  if(!items.length){const msg=document.createElement('p');msg.className='home185-muted';msg.textContent='No hay tickets abiertos.';dist.append(msg)}
+  for(const row of items){const line=document.createElement('div');line.className='home185-dist';const label=document.createElement('div');const title=document.createElement('span');title.textContent=row.company;const count=document.createElement('b');count.textContent=Number(row.count||0);label.append(title,count);const track=document.createElement('div');track.className='home185-track';const fill=document.createElement('i');fill.style.width=Math.min(100,Math.max(0,Number(row.count||0)*100/max))+'%';track.append(fill);line.append(label,track);dist.append(line)}
+  root.querySelector('#home185Error').textContent='';
+ }catch(e){
+  if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
+  home185Rows=[];for(const n of root.querySelectorAll('[data-home-count]'))n.textContent='—';
+  root.querySelector('#home185Pending').textContent='Sin datos';
+  root.querySelector('#home185Requests').textContent='La bandeja compartida no está disponible para esta sesión. Puedes consultar las solicitudes desde el menú, según tus permisos.';
+  root.querySelector('#home185Distribution').replaceChildren();
+  for(const id of ['home185WA','home185Bot','home185TopStatus']){const n=document.getElementById(id);if(n){n.textContent='● Sin verificar';n.className='home185-status off'}}
+  for(const id of ['home185BellCount','home185NavBadge']){const n=document.getElementById(id);if(n)n.textContent='—'}
+  root.querySelector('#home185Error').textContent='No fue posible consultar el resumen de la bandeja.';
+ }finally{home185Busy=false}
+}
+function installHome185Chrome(){
+ const nav=document.querySelector('.ps-side .nav'),general=document.getElementById('navGeneral');
+ if(general&&general.dataset.home185!=='1'){general.dataset.home185='1';general.innerHTML='<span>⚑</span><span>Inicio</span>';general.onclick=()=>renderGeneralDashboard()}
+ const help=document.getElementById('navHelp');if(help&&help.textContent.includes('Inicio / Solicitudes'))help.innerHTML='<span>⚑</span><span>Solicitudes</span>';
+ if(nav&&!nav.querySelector('#home185AdminLabel')){const label=document.createElement('div');label.id='home185AdminLabel';label.className='home185-nav-label';label.textContent='ADMINISTRACIÓN';nav.append(label)}
+ const inbox=document.getElementById('navWhatsAppPilot');
+ if(inbox&&!document.getElementById('home185NavBadge')){const badge=document.createElement('span');badge.id='home185NavBadge';badge.textContent='—';inbox.append(badge)}
+ const top=document.querySelector('.ps-topbar');
+ if(top&&!document.getElementById('home185TopStatus')){
+  const status=document.createElement('span');status.id='home185TopStatus';status.className='home185-status off';status.textContent='● Consultando conexión';
+  const bell=document.createElement('button');bell.type='button';bell.id='home185Bell';bell.innerHTML='🔔 <b id="home185BellCount">—</b>';bell.title='Solicitudes pendientes';bell.onclick=()=>home185Inbox('Esperando asesor');
+  const profile=top.querySelector('.ps-profile');top.insertBefore(status,profile);top.insertBefore(bell,profile);
+ }
+ const search=document.getElementById('psSearch');
+ if(search&&!search.dataset.home185){search.dataset.home185='1';search.addEventListener('input',home185List)}
+ if(search)search.placeholder=home185Root()?'🔎 Buscar solicitud, tienda o contacto...':'🔎 Buscar en la vista actual...';
+}
+renderGeneralDashboard=async function(){
+ if(typeof LIVE_VIEW!=='undefined')LIVE_VIEW='general';if(typeof LIVE_CHAT_ID!=='undefined')LIVE_CHAT_ID=null;
+ try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
+ const content=document.getElementById('content');if(!content)return;
+ err('');
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-185</span></div></section>';
+ const root=home185Root();
+ root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
+ root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
+ root.querySelector('#home185All').onclick=()=>home185Inbox();
+ home185Rows=[];installHome185Chrome();markDashboardNavActive('navGeneral');
+ const search=document.getElementById('psSearch');if(search)search.value='';
+ window.scrollTo({top:0});await refreshHome185();
+};
+const _home185Decorate=typeof decorateDashboardView==='function'?decorateDashboardView:null;
+if(_home185Decorate){decorateDashboardView=function(){if(!home185Root())_home185Decorate();document.getElementById('dashOverview')?.remove();installHome185Chrome()}}
+const _home185Help=help;
+help=async function(...args){if(home185Boot)return renderGeneralDashboard();return _home185Help(...args)};
+const _home185Show=show;
+show=async function(...args){home185Boot=true;try{const out=await _home185Show(...args);if(!home185Root()&&(!LIVE_VIEW||LIVE_VIEW==='help'||LIVE_VIEW==='general'))await renderGeneralDashboard();installHome185Chrome();return out}finally{home185Boot=false}};
+document.addEventListener('DOMContentLoaded',()=>{
+ const content=document.getElementById('content'),nav=document.querySelector('#app');
+ if(content)new MutationObserver(()=>installHome185Chrome()).observe(content,{childList:true});
+ if(nav)new MutationObserver(()=>installHome185Chrome()).observe(nav,{childList:true,subtree:true});
+ home185Timer=setInterval(()=>{if(home185Root())refreshHome185()},10000);
+});
+
 '''
     marker='\n})();'
     if marker in js:

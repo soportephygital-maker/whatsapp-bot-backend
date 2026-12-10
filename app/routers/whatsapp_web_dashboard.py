@@ -112,7 +112,8 @@ JS = r"""
    const kpis=[['Esperando asesor','⚑',counts['Esperando asesor']],['En atención humana','👤',counts['En atención humana']],['Chatbot activo','🤖',counts['Chatbot activo']],['Finalizadas','✓',counts.Finalizadas]];
    if(!summary.children.length){for(const [label,icon] of kpis){const card=el('button');card.type='button';card.className='wa-kpi';card.dataset.filter=label;card.append(el('span',icon),el('strong','0'),el('small',label));card.onclick=()=>{filter.value=label;updateList()};summary.append(card)}}
    kpis.forEach(([label,icon,n],i)=>{const card=summary.children[i];card.querySelector('strong').textContent=String(n);card.setAttribute('aria-label',label+': '+n);card.classList.toggle('active',filter.value===label)});
-   for(const b of tabs.children){b.classList.toggle('active',b.dataset.filter===filter.value);b.setAttribute('aria-pressed',String(b.dataset.filter===filter.value))}
+   counts['Pendientes de respuesta']=contacts.filter(c=>{const last=[...currentMessages].reverse().find(m=>m.recipient===c.phone);return last?.direction==='inbound'}).length;
+   for(const b of tabs.children){b.textContent=filterLabels[b.dataset.filter]+' · '+(counts[b.dataset.filter]??0);b.classList.toggle('active',b.dataset.filter===filter.value);b.setAttribute('aria-pressed',String(b.dataset.filter===filter.value))}
    const latest=new Map();for(const m of currentMessages)latest.set(m.recipient,m);
    const matches=contacts.filter(c=>{
     const last=latest.get(c.phone),state=visibleState(c),choice=filter.value;
@@ -512,13 +513,29 @@ JS = r"""
 @media(max-width:820px){#phygitalWhatsAppWorkspace{height:calc(100dvh - 24px);min-height:460px}#phygitalWhatsAppWorkspace .wa190-header h2{font-size:18px!important}#phygitalWhatsAppWorkspace .wa190-header .wa190-subtitle{display:none}#phygitalWhatsAppWorkspace .wa-contact{grid-template-columns:1fr}#phygitalWhatsAppWorkspace .wa-contact>.wa190-avatar{display:none}#phygitalWhatsAppWorkspace .wa190-chat-head{padding:8px}#phygitalWhatsAppWorkspace .wa190-chat-head .wa190-avatar{display:none}#phygitalWhatsAppWorkspace .wa190-transcript{padding:9px!important}#phygitalWhatsAppWorkspace .wa190-message{max-width:96%!important}#phygitalWhatsAppWorkspace .wa190-list-title h3{font-size:12px!important}}
 @media(max-width:540px){#phygitalWhatsAppWorkspace .wa-summary{grid-template-columns:repeat(2,minmax(0,1fr))!important}#phygitalWhatsAppWorkspace .wa-layout,#phygitalWhatsAppWorkspace .wa-layout.wa190-no-details{grid-template-columns:115px minmax(0,1fr)!important}#phygitalWhatsAppWorkspace .wa190-list-head{padding:6px}#phygitalWhatsAppWorkspace .wa190-list-title h3{display:none}#phygitalWhatsAppWorkspace .wa190-contact-top small{display:none}#phygitalWhatsAppWorkspace .wa190-composer{padding:6px}#phygitalWhatsAppWorkspace .wa190-compose-row button{padding:7px!important}}
 `;
+  scopedStyle.textContent+=`
+/* UI191: full-width status filters, no cropped pills or horizontal scrollbar. */
+#phygitalWhatsAppWorkspace .wa190-filters{flex:none;flex-wrap:wrap;overflow:visible!important;padding:0!important;gap:7px!important;align-items:center}
+#phygitalWhatsAppWorkspace .wa190-filters button{flex:0 0 auto!important;min-width:max-content!important;width:auto!important;max-width:none!important;padding:6px 11px!important;line-height:1.35;white-space:nowrap!important;font-size:12px!important;border-radius:20px!important}
+#phygitalWhatsAppWorkspace .wa190-filters button.active{background:#0c64c9!important;color:#fff!important}
+#phygitalWhatsAppWorkspace .wa190-list-head .wa190-filters{display:none!important}
+#phygitalWhatsAppWorkspace>.wa190-filters{padding:10px 12px!important;border:1px solid var(--wa-line);border-radius:12px;background:var(--wa-panel)}
+#phygitalWhatsAppWorkspace .wa190-chat-head .wa190-ident h3{font-size:17px!important}
+#phygitalWhatsAppWorkspace .wa190-transcript{background-color:#071b2d!important;background-image:radial-gradient(circle at 15% 20%,#19364d45 0,transparent 30%),radial-gradient(circle at 80% 70%,#143e533b 0,transparent 36%)!important}
+#phygitalWhatsAppWorkspace .wa190-compose-row button{background:#0b8260!important;border-color:#20ad86!important;border-radius:22px!important}
+#phygitalWhatsAppWorkspace .wa190-details .wa190-field{border-bottom:1px solid #24425e55;padding-bottom:8px}
+#phygitalWhatsAppWorkspace .wa190-details .wa190-profile{padding:6px 0 10px}
+#phygitalWhatsAppWorkspace .wa190-detail-head{position:sticky;top:0;background:var(--wa-panel);z-index:2;padding-bottom:8px}
+#phygitalWhatsAppWorkspace .wa190-contacts{scrollbar-color:#24425e transparent}
+@media(max-width:820px){#phygitalWhatsAppWorkspace>.wa190-filters{gap:4px!important;padding:6px!important}#phygitalWhatsAppWorkspace .wa190-filters button{padding:4px 7px!important;font-size:10px!important}}
+`;
   const right=el('div');right.className='wa190-center';right.append(editor,form,chat);
-  layout.append(list,right,casePanel);container.append(scopedStyle,header,summary,layout,settings);
+  layout.append(list,right,casePanel);container.append(scopedStyle,header,summary,tabs,layout,settings);
   function setDetails(open){detailsOpen=open;layout.classList.toggle('wa190-no-details',!open);showDetails.setAttribute('aria-expanded',String(open));if(open)loadCase()}
   showDetails.onclick=()=>setDetails(!detailsOpen);caseClose.onclick=()=>setDetails(false);
   settings.open=false;header.classList.add('wa190-header');showDetails.setAttribute('aria-expanded','true');
   const subtitle=el('small','WhatsApp Business · Centro de soporte');subtitle.className='wa190-subtitle';heading.append(subtitle);
-  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-190'));container.append(foot);
+  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-191'));container.append(foot);
   if(matchMedia('(max-width:1000px)').matches)setDetails(false);
   input.placeholder='Escribe un mensaje…';input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)send.click()}});
   notesToggle.open=true;

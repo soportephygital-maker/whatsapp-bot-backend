@@ -16,7 +16,7 @@ from ..auth import get_current_user
 from ..services.user_access import allowed_company_ids
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
-from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message
+from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, Message, SupportTicket, Store, ConversationChannel
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
@@ -899,7 +899,7 @@ def poll(_=Depends(_worker)):
         allowed = _authorized_contacts()
         for row in list(_jobs.values()):
             if row["status"]=="queued" and (row["recipient"] not in allowed or
-                    (row.get("actor_id") is not None and _workspace_mode_by_id(row["actor_id"]) != "send") or
+                    (row.get("actor_id") is not None and not _case_job_allowed(row)) or
                     (row.get("automatic") and not _bot_job_allowed(row))):
                 _save_status(row, "unconfirmed")
                 _jobs.pop(row["id"], None)
@@ -1000,11 +1000,134 @@ def workspace_grant(user_id: int,data: WorkspaceGrant,_=Depends(require_super_ad
         db.commit()
     return {"mode":data.mode}
 
+# UI 184: operation metadata is separate from messages and ticket records.
+# All writes use the existing workspace authorization and account namespace.
+def _case_key(account,recipient):
+    return "wa_ops_v1:"+account+":"+recipient
+
+def _case_record(db,account,recipient):
+    row=db.get(GlobalSetting,_case_key(account,recipient))
+    return row,dict(row.value or {}) if row else {}
+
+def _case_owner(db,record):
+    owner=db.get(User,record.get("owner_id")) if record.get("owner_id") else None
+    return owner if owner and owner.username==record.get("owner_name") and _workspace_mode(db,owner) in ("admin","send") else None
+
+def _case_view(db,account,recipient,user_id):
+    _,record=_case_record(db,account,recipient)
+    owner=_case_owner(db,record)
+    thread=web_bot.thread(db,account,recipient)
+    conversation=db.get(Conversation,thread.conversation_id) if thread and thread.conversation_id else None
+    company=db.get(Company,conversation.company_id) if conversation and conversation.company_id else None
+    channel=db.query(ConversationChannel).filter_by(conversation_id=conversation.id).first() if conversation else None
+    store=db.get(Store,channel.store_id) if channel and channel.store_id else None
+    ticket=db.query(SupportTicket).filter_by(conversation_id=conversation.id).first() if conversation else None
+    from ..services.ticketing import ticket_code
+    return {"owner_id":owner.id if owner else None,"owner_name":owner.username if owner else "",
+            "owned_by_me":bool(owner and owner.id==user_id),
+            "priority":record.get("priority","normal"),"assigned_at":record.get("assigned_at",0) if owner else 0,
+            "company_name":company.name if company else "", "store_name":store.name if store else "",
+            "ticket_code":ticket_code(ticket,company,store) if ticket else "",
+            "ticket_id":ticket.id if ticket else None}
+
+def _check_case_owner(db,account,recipient,user):
+    _,record=_case_record(db,account,recipient)
+    owner=_case_owner(db,record)
+    if owner and owner.id!=user.id:
+        raise HTTPException(409,"La conversación está asignada a "+owner.username+". Solicita su transferencia.")
+
+class CaseUpdate(BaseModel):
+    account: str
+    recipient: str
+    action: str
+    owner_id: int | None = None
+    text: str = Field(default="",max_length=1000)
+    priority: str = "normal"
+
+@router.get("/workspace/case")
+def workspace_case(account:str,recipient:str,user:User=Depends(get_current_user)):
+    with _lock:
+        mode=_workspace_require(user)
+        number=_phone(recipient)
+        if account!=_account() or not re.fullmatch(r"52[0-9]{10}",number) or number==account:
+            raise HTTPException(409,"La cuenta o el contacto cambió")
+        with SessionLocal() as db:
+            thread=web_bot.thread(db,account,number)
+            if not thread and not db.query(WhatsAppPilotMessage.id).filter_by(account=account,recipient=number).first():
+                raise HTTPException(404,"Conversación inexistente")
+            _,record=_case_record(db,account,number)
+            choices=[{"id":u.id,"name":u.username} for u in db.query(User).filter_by(is_active=True).order_by(User.username).all() if _workspace_mode(db,u) in ("admin","send")] if mode=="admin" else []
+            return {**_case_view(db,account,number,user.id),"notes":record.get("notes",[]),"assignees":choices}
+
+@router.put("/workspace/case")
+def update_workspace_case(data:CaseUpdate,user:User=Depends(get_current_user)):
+    with _lock:
+        mode=_workspace_require(user,sending=True)
+        account=_account()
+        number=_phone(data.recipient)
+        if data.account!=account or number==account or not re.fullmatch(r"52[0-9]{10}",number):
+            raise HTTPException(409,"La cuenta o el contacto cambió")
+        with SessionLocal() as db:
+            thread=web_bot.thread(db,account,number)
+            if not thread:
+                raise HTTPException(404,"Conversación inexistente")
+            row,record=_case_record(db,account,number)
+            owner=_case_owner(db,record)
+            if data.action=="claim":
+                if thread.mode!="human":
+                    raise HTTPException(409,"Solo puedes tomar solicitudes de asesor. Usa la pausa para otros chats.")
+                if owner and owner.id!=user.id:
+                    raise HTTPException(409,"Ya está atendiendo "+owner.username)
+                target=db.get(User,user.id)
+                record.update(owner_id=target.id,owner_name=target.username,assigned_at=time.time())
+            elif data.action=="assign":
+                if mode!="admin":
+                    raise HTTPException(403,"Solo el administrador puede reasignar")
+                if thread.mode!="human":
+                    raise HTTPException(409,"Solo se asignan solicitudes de asesor")
+                target=db.get(User,data.owner_id) if data.owner_id else None
+                if not target or _workspace_mode(db,target) not in ("admin","send"):
+                    raise HTTPException(422,"Selecciona un asesor autorizado")
+                record.update(owner_id=target.id,owner_name=target.username,assigned_at=time.time())
+            elif data.action=="note":
+                _check_case_owner(db,account,number,user)
+                text=data.text.strip()
+                if not text: raise HTTPException(422,"Escribe una nota")
+                notes=list(record.get("notes",[]))
+                if len(notes)>=200: raise HTTPException(409,"Límite de notas internas alcanzado")
+                notes.append({"author":user.username,"text":text,"at":time.time()})
+                record["notes"]=notes
+            elif data.action=="priority":
+                _check_case_owner(db,account,number,user)
+                if data.priority not in ("normal","alta","critica"):
+                    raise HTTPException(422,"Prioridad inválida")
+                record["priority"]=data.priority
+            else:
+                raise HTTPException(422,"Acción inválida")
+            if row is None:
+                row=GlobalSetting(key=_case_key(account,number))
+                db.add(row)
+            row.value=record
+            row.updated_by=user.username
+            db.commit()
+            return _case_view(db,account,number,user.id)
+
+def _workspace_case_snapshot(snapshot,user):
+    account=snapshot.get("account","")
+    if not account:return snapshot
+    with SessionLocal() as db:
+        for c in snapshot.get("contacts",[]):
+            info=_case_view(db,account,c["phone"],user.id)
+            c.update(info)
+            if info["owner_id"] and not info["owned_by_me"]:
+                c["can_send"]=False
+    return snapshot
+
 @router.get("/workspace/status")
 def workspace_status(user: User=Depends(get_current_user)):
     with _lock:
         mode=_workspace_require(user)
-        snapshot=status(None)
+        snapshot=_workspace_case_snapshot(status(None),user)
         if mode=="admin":
             return {**snapshot,"access_mode":mode}
         # Explicit whitelist; never disclose QR, approval token or admin diagnostics.
@@ -1044,11 +1167,22 @@ def workspace_enroll(data: OpenDirectoryContact,user: User=Depends(get_current_u
 def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
     with _lock:
         mode=_workspace_require(user,sending=True)
+        with SessionLocal() as db:
+            _check_case_owner(db,_account(),_phone(data.recipient) if data.recipient else _state["recipient"],user)
         response=send(data,None)
-        if mode!="admin":
-            _jobs[response["id"]]["actor_id"]=user.id
+        _jobs[response["id"]]["actor_id"]=user.id
         return response
 
+
+def _case_job_allowed(row):
+    with SessionLocal() as db:
+        user=db.get(User,row["actor_id"])
+        if _workspace_mode(db,user) not in ("admin","send"):return False
+        try:
+            _check_case_owner(db,_state["bot"],row["recipient"],user)
+        except HTTPException:
+            return False
+        return True
 
 def _bot_job_allowed(row):
     account=_state["bot"]
@@ -1120,6 +1254,11 @@ def set_bot_mode(data:WebBotMode,user:User=Depends(get_current_user)):
                 if not existing:
                     raise HTTPException(404,"Conversación inexistente")
                 thread=web_bot.new_thread(db,account,number,origin="outbound",now=time.time())
+            _check_case_owner(db,account,number,user)
+            if data.mode in ("auto","closed"):
+                record_row,record=_case_record(db,account,number)
+                if record_row:
+                    record_row.value={**record,"owner_id":None,"owner_name":"","assigned_at":0}
             if thread.mode=="human" and data.mode=="timed":
                 raise HTTPException(409,"La atención humana permanece bloqueada hasta activar el chatbot o finalizar la conversación")
             if data.mode=="closed":

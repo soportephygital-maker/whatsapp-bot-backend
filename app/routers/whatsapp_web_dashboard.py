@@ -13,7 +13,7 @@ def script():
     return Response(JS, media_type="application/javascript", headers={"Cache-Control":"no-store"})
 JS = r"""
 (()=>{
- let button=null,panel=null,timer=null,observer=null,identity='',busy=false,accessMode='off';
+ let button=null,panel=null,timer=null,observer=null,identity='',busy=false,accessMode='off',releasePhotos=()=>{};
  const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n};
  async function api(path,method='GET',body){
   if(['pilot/status','pilot/directory','pilot/enroll','pilot/send'].includes(path)||path.startsWith('pilot/history?'))path=path.replace('pilot/','pilot/workspace/');
@@ -24,7 +24,7 @@ JS = r"""
   if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(typeof error.detail==='string'?error.detail:'HTTP '+r.status)}
   return r.json();
  }
- function close(){clearInterval(timer);timer=null;observer?.disconnect();observer=null;const old=panel;panel=null;old?.remove();button?.classList.remove('ps-active');button?.removeAttribute('aria-current')}
+ function close(){releasePhotos();releasePhotos=()=>{};clearInterval(timer);timer=null;observer?.disconnect();observer=null;const old=panel;panel=null;old?.remove();button?.classList.remove('ps-active');button?.removeAttribute('aria-current')}
  function clear(){close();button?.remove();button=null}
  async function open(options={}){
   if(panel?.isConnected||accessMode==='off')return;
@@ -403,6 +403,40 @@ JS = r"""
   layout.append(list,right);container.append(scopedStyle,header,summary,settings,layout);
   settings.open=false;
   send.onclick=async()=>{if(sending||!canSend()||!input.value.trim())return;const target=activeRecipient,text=input.value,accountAtSend=viewAccount;sending=true;send.disabled=true;newChat.disabled=true;updateList();try{await api('pilot/send','POST',{text,recipient:target,account:accountAtSend});if(activeRecipient===target&&input.value===text)input.value='';await refresh()}catch(e){status.textContent=e.message;settings.open=true}finally{sending=false;send.disabled=!canSend();newChat.disabled=!sendView||!connected;updateList()}};
+  let photoObserver=null,photoUrls=new Set(),photoAbort=new AbortController();
+  releasePhotos=()=>{
+   photoAbort.abort();photoAbort=new AbortController();photoObserver?.disconnect();photoObserver=null;
+   for(const url of photoUrls)URL.revokeObjectURL(url);photoUrls.clear();
+  };
+  function showPhoto(m,recipient,account){
+   const wrapper=el('div');wrapper.style.cssText='max-width:100%;margin:7px 0';
+   const loading=el('p','📷 Cargando fotografía…');wrapper.append(loading);
+   let started=false;
+   async function load(){
+    if(started||!wrapper.isConnected)return;started=true;
+    const token=localStorage.getItem('phygital_token')||'',signal=photoAbort.signal;
+    try{
+     const url='/api/whatsapp-web/pilot/workspace/photo/'+encodeURIComponent(m.cursor)+'?account='+encodeURIComponent(account)+'&recipient='+encodeURIComponent(recipient);
+     const response=await fetch(url,{headers:{Authorization:'Bearer '+token},cache:'no-store',signal});
+     if(!response.ok)throw Error('Fotografía no disponible');
+     const blob=await response.blob();
+     if(signal.aborted||!wrapper.isConnected||panel!==container||activeRecipient!==recipient||viewAccount!==account||token!==localStorage.getItem('phygital_token'))return;
+     if(blob.type!=='image/jpeg')throw Error('Formato no válido');
+     const objectUrl=URL.createObjectURL(blob);photoUrls.add(objectUrl);
+     const img=el('img');img.src=objectUrl;img.alt='Fotografía enviada por el cliente';img.style.cssText='display:block;width:auto;max-width:100%;max-height:320px;object-fit:contain;border-radius:9px';
+     const download=el('a','⬇ Descargar fotografía');download.href=objectUrl;download.download='foto-'+m.cursor+'.jpg';download.style.cssText='display:inline-block;margin-top:7px;color:#a9d5fa;font-size:12px';
+     const enlarge=el('button','Ver imagen completa');enlarge.type='button';enlarge.style.cssText='font-size:12px;padding:5px 8px;margin:6px 0;width:auto';
+     enlarge.onclick=()=>{img.style.maxHeight=img.style.maxHeight==='none'?'320px':'none';enlarge.textContent=img.style.maxHeight==='none'?'Reducir imagen':'Ver imagen completa'};
+     wrapper.replaceChildren(img,enlarge,download);
+    }catch(e){if(!signal.aborted&&wrapper.isConnected){loading.textContent='📷 No se pudo cargar la fotografía.';const retry=el('button','Reintentar');retry.type='button';retry.onclick=()=>{started=false;retry.remove();loading.textContent='Cargando fotografía…';load()};wrapper.append(retry)}}
+   }
+   // Request bytes only for photographs near the visible transcript.
+   if(typeof IntersectionObserver==='function'){
+    if(!photoObserver)photoObserver=new IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){photoObserver?.unobserve(entry.target);entry.target._loadPhoto?.()}},{root:transcript,rootMargin:'200px'});
+    wrapper._loadPhoto=load;photoObserver.observe(wrapper);
+   }else setTimeout(load,0);
+   return wrapper;
+  }
   let lastTranscript='';
   host.replaceChildren(container);
   document.querySelectorAll('.ps-side .nav button').forEach(b=>b.classList.remove('ps-active'));
@@ -464,12 +498,13 @@ JS = r"""
     const messages=historyFor===activeRecipient?historyRows:[];
     const fingerprint=JSON.stringify([activeRecipient,messages]);
     if(fingerprint!==lastTranscript){
+     releasePhotos();
      const labels={received:'Recibido',queued:'En cola',dispatching:'Enviando',accepted_by_client:'Aceptado por WhatsApp; entrega no confirmada',unconfirmed:'Sin confirmar'};
      const rows=messages.map(m=>{
       const bubble=el('div');const outgoing=m.direction==='outbound';
       bubble.style.cssText='align-self:'+(outgoing?'flex-end':'flex-start')+';max-width:85%;background:'+(outgoing?'#0d4939':'#122d49')+';color:#eef6ff'+';border-radius:12px;padding:10px 12px;overflow-wrap:anywhere;white-space:pre-wrap';
       const meta=el('small',(labels[m.status]||m.status)+' · '+new Date(m.at*1000).toLocaleString());meta.style.cssText='display:block;color:#b7d4e4;margin-top:5px';
-      const remove=el('button','Eliminar mensaje');remove.hidden=!adminView;remove.className='danger';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text),meta,remove);return bubble;
+      const remove=el('button','Eliminar mensaje');remove.hidden=!adminView;remove.className='danger';remove.style.cssText='width:auto;font-size:11px;padding:4px 8px;margin-top:6px';remove.disabled=['queued','dispatching'].includes(m.status);const number=activeRecipient;remove.onclick=()=>removeHistory(number,m.cursor);bubble.append(el('div',m.text));if(m.photo)bubble.append(showPhoto(m,activeRecipient,viewAccount));bubble.append(meta,remove);return bubble;
      });
      transcript.replaceChildren(...(rows.length?rows:[el('p','Todavía no hay mensajes.')]));
      lastTranscript=fingerprint;transcript.scrollTop=transcript.scrollHeight;

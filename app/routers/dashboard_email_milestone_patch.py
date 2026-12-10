@@ -279,6 +279,62 @@ def _html() -> str:
 #permissions189 .perm189-card{background:var(--ps-panel,#0b1f35);border:1px solid var(--ps-line,#275272);border-radius:14px;padding:18px;margin:14px 0}
 .perm189-scroll{overflow:auto;max-width:100%}.perm189-table th,.perm189-table td{text-align:center!important;padding:12px!important;white-space:nowrap}.perm189-table th:first-child,.perm189-table td:first-child{text-align:left!important;white-space:normal;min-width:180px}.perm189-table input[type=checkbox]{width:20px!important;height:20px;accent-color:#18c788;cursor:pointer}.perm189-table button{width:auto!important}.perm189-yes{color:#42d6a0;font-size:20px;font-weight:800}.perm189-no{color:#ff7087;font-size:20px;font-weight:800}.perm189-config{color:#ffd166;font-size:12px}#permissions189 summary{cursor:pointer;padding:12px 0}#permissions189 select{max-width:430px}#permissions189 button{width:auto}
 </style></head>''', 1)
+    html=html.replace('</head>', '''
+<style id="case191Style">
+.ps-main:has(#case191Workspace){padding:16px 18px 12px!important;min-width:0;box-sizing:border-box}
+.ps-main:has(#case191Workspace)>:not(#content):not(#globalMsg){display:none!important}
+.ps-main:has(#case191Workspace) #content.card{padding:0!important;margin:0!important;background:transparent!important;border:0!important;box-shadow:none!important;min-height:0!important}
+#case191Workspace{--case-bg:#071524;--case-panel:#0d2439;--case-panel2:#102d48;--case-line:#24425e;--case-muted:#91adc7;display:flex;flex-direction:column;gap:12px;height:calc(100dvh - 34px);min-height:480px;min-width:0;font-size:13px;color:#edf6ff}
+#case191Workspace *{box-sizing:border-box}
+#case191Workspace button,#case191Workspace input,#case191Workspace select,#case191Workspace textarea{font:inherit;min-width:0}
+#case191Workspace button{width:auto!important;margin:0!important;box-shadow:none!important}
+#case191Workspace h2,#case191Workspace h3{margin:0!important}
+#case191Workspace .case191-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;flex-wrap:wrap}
+#case191Workspace .case191-top h2{font-size:22px!important}
+#case191Workspace .case191-muted{color:var(--case-muted);font-size:12px}
+#case191Workspace .case191-layout{display:grid;flex:1;min-height:0;grid-template-columns:minmax(215px,25%) minmax(0,1fr) minmax(220px,29%);border:1px solid var(--case-line);border-radius:14px;overflow:hidden;background:var(--case-panel);position:relative}
+#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:minmax(215px,25%) minmax(0,1fr)}
+#case191Workspace .case191-hide-right .case191-right{display:none!important}
+#case191Workspace .case191-left,#case191Workspace .case191-center{display:flex;flex-direction:column;min-height:0;min-width:0}
+#case191Workspace .case191-left{border-right:1px solid var(--case-line)}
+#case191Workspace .case191-left-head{display:grid;gap:10px;padding:14px;border-bottom:1px solid var(--case-line)}
+#case191Workspace .case191-left-head h3,#case191Workspace .case191-right-head h3{font-size:15px!important}
+#case191Workspace .case191-list{flex:1;min-height:0;overflow:auto;padding:7px;scrollbar-width:thin}
+#case191Workspace .case191-contact{display:grid;grid-template-columns:39px minmax(0,1fr);gap:9px;text-align:left;align-items:center;padding:12px 8px!important;width:100%!important;background:transparent!important;border:1px solid transparent!important;border-radius:10px!important;margin:0 0 4px!important}
+#case191Workspace .case191-contact.active{background:var(--case-panel2)!important;border-color:#298ce2!important;box-shadow:inset 3px 0 #2196ff!important}
+#case191Workspace .case191-contact-text{display:grid;gap:4px;min-width:0}
+#case191Workspace .case191-contact-text>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#case191Workspace .case191-avatar{background:#19466e;color:#bfe2ff;display:grid;place-items:center;font-size:13px;font-weight:750;width:39px;height:39px;flex-shrink:0;border-radius:50%}
+#case191Workspace .case191-contact-text small,#case191Workspace .case191-identity small{font-size:11px;color:var(--case-muted)}
+#case191Workspace .case191-contact-text .case191-status{color:#9ed6ff}
+#case191Workspace .case191-chat-head{display:flex;align-items:center;gap:9px;padding:12px;border-bottom:1px solid var(--case-line);flex:none}
+#case191Workspace .case191-chat-head .case191-identity{min-width:0;display:grid;gap:4px;flex:1}
+#case191Workspace .case191-identity strong{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#case191Workspace .case191-icon,#case191Workspace #backChats{font-size:17px!important;padding:7px 10px!important;border-radius:8px!important}
+#case191Workspace .case191-chat-status{padding:8px 13px;background:#f2b9400b;color:#9ed6ff;border-bottom:1px solid var(--case-line);font-size:12px}
+#case191Workspace #chatBox{flex:1;min-height:0!important;max-height:none!important;height:auto!important;overflow:auto!important;display:flex!important;flex-direction:column;gap:9px;padding:18px 15px!important;margin:0!important;border:0!important;border-radius:0!important;background:radial-gradient(circle at 15% 20%,#19364d45 0,transparent 30%),radial-gradient(circle at 80% 70%,#143e533b 0,transparent 36%),var(--case-bg)!important;scrollbar-width:thin}
+#case191Workspace #chatBox .bubble{flex:none;max-width:88%!important;width:fit-content!important;min-width:0!important;align-self:flex-start;background:#132e49!important;border:0!important;border-radius:3px 12px 12px 12px!important;padding:11px 13px!important;margin:0!important;overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px}
+#case191Workspace #chatBox .bubble.out{align-self:flex-end;background:#104b3c!important;border-radius:12px 3px 12px 12px!important}
+#case191Workspace #chatBox .bubble .muted,#case191Workspace #chatBox .delivery-state{color:#adc7d2!important;font-size:10px;text-align:right}
+#case191Workspace .case191-composer{display:flex;align-items:center;gap:9px;padding:11px;border-top:1px solid var(--case-line);flex:none}
+#case191Workspace #replyText{flex:1;min-height:44px!important;height:48px!important;max-height:110px;resize:vertical;margin:0!important}
+#case191Workspace #sendReply{background:#0b8260!important;border:1px solid #20ad86!important;border-radius:22px!important;padding:10px 13px!important;flex:none}
+#case191Workspace .case191-right{min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:13px;background:var(--case-panel);border-left:1px solid var(--case-line);scrollbar-width:thin}
+#case191Workspace .case191-right-head{position:sticky;top:-13px;display:flex;align-items:center;justify-content:space-between;background:var(--case-panel);z-index:2;padding:6px 0}
+#case191Workspace .case191-client,#case191Workspace .case191-tools>div,#case191Workspace .case191-tools>section{border:1px solid var(--case-line)!important;border-radius:11px!important;padding:11px!important;margin:0!important;background:var(--case-panel2)!important;min-width:0}
+#case191Workspace .case191-client{display:grid;gap:9px}
+#case191Workspace .case191-field{display:grid;gap:3px;overflow-wrap:anywhere}
+#case191Workspace .case191-field small{font-size:10px;text-transform:uppercase;color:var(--case-muted)}
+#case191Workspace .case191-tools{display:grid;gap:9px;align-content:start;min-width:0}
+#case191Workspace .case191-tools .toolbar,#case191Workspace .case191-tools .section-title{display:flex!important;flex-wrap:wrap;align-items:center;gap:7px;min-width:0}
+#case191Workspace .case191-tools input,#case191Workspace .case191-tools textarea,#case191Workspace .case191-tools select{width:100%!important;max-width:100%!important;margin:3px 0!important}
+#case191Workspace .case191-tools button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#case191Workspace .case191-tools .case-photo-grid{grid-template-columns:repeat(auto-fit,minmax(85px,1fr))!important}
+#case191Workspace .case191-tools .case-photo-item img{height:110px!important}
+@media(max-width:1150px){#case191Workspace .case191-layout{grid-template-columns:minmax(170px,24%) minmax(0,1fr) minmax(190px,27%)}#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:minmax(170px,25%) minmax(0,1fr)}}
+@media(max-width:1000px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:minmax(140px,27%) minmax(0,1fr)}#case191Workspace .case191-right{position:absolute;right:0;top:0;bottom:0;width:min(300px,78%);box-shadow:0 8px 25px #0008;z-index:4}}
+@media(max-width:540px){#case191Workspace .case191-layout,#case191Workspace .case191-layout.case191-hide-right{grid-template-columns:110px minmax(0,1fr)}#case191Workspace .case191-avatar{display:none}#case191Workspace .case191-contact{grid-template-columns:1fr}#case191Workspace .case191-chat-head,#case191Workspace .case191-left-head{padding:7px}#case191Workspace #chatBox{padding:8px!important}#case191Workspace .case191-composer{padding:6px}#case191Workspace #sendReply{padding:7px!important}}
+</style></head>''', 1)
     return html
 
 
@@ -320,7 +376,7 @@ const _users97=typeof users==='function'?users:null;
 if(_users97){users=async function(){const out=await _users97();await injectMobileSupportAccount97();return out}}
 
 async function showChatPhotos99(conversationId){
-  const content=document.getElementById('content');if(!content)return;
+  const content=document.getElementById('content'),originalChat=document.getElementById('chatBox');if(!content||!originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   const old=document.getElementById('chatPhotos99');if(old)old.remove();
   const ticket=await ticketForConversationId(conversationId);if(!ticket)return;
   let rows=[];try{rows=await api(`/api/tickets/${ticket.id}/adjuntos`)}catch(_){return}
@@ -328,7 +384,8 @@ async function showChatPhotos99(conversationId){
   const box=document.createElement('div');box.id='chatPhotos99';box.className='case-photo-gallery';box.innerHTML=`<h3>📷 Fotos recibidas en este chat</h3><div class="muted">${photos.length} imagen(es) asociadas al ticket.</div><div class="case-photo-grid"></div>`;
   const grid=box.querySelector('.case-photo-grid');
   for(const p of photos){const item=document.createElement('div');item.className='case-photo-item';item.innerHTML=`<div class="case-photo-loading">Cargando...</div><div class="case-photo-meta">${esc(p.filename||'imagen')}</div>`;grid.appendChild(item);try{const url=await casePhotoBlobUrl(ticket.id,p.id);item.querySelector('.case-photo-loading')?.remove();const img=document.createElement('img');img.src=url;img.alt=p.filename||'Evidencia';img.onclick=()=>openCasePhoto(url);item.insertBefore(img,item.firstChild)}catch(_){item.querySelector('.case-photo-loading').textContent='No disponible'}}
-  const firstCard=content.querySelector('.card');if(firstCard)firstCard.insertAdjacentElement('afterend',box);else content.prepend(box);
+  if(!originalChat.isConnected||document.getElementById('chatBox')!==originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
+  const target=content.querySelector('.case191-tools');if(target){if(!target.querySelector('.case-photo-gallery'))target.append(box)}else{const firstCard=content.querySelector('.card');if(firstCard)firstCard.insertAdjacentElement('afterend',box);else content.prepend(box)}
 }
 const _openChat99=typeof openChat==='function'?openChat:null;if(_openChat99){openChat=async function(id){const out=await _openChat99(id);setTimeout(()=>showChatPhotos99(id),80);return out}}
 
@@ -380,8 +437,9 @@ window.__phygitalDiagnosticsAutoRefreshDisabled=true;
 
 async function installConversationBotToggle109(conversationId){
   if(!operate())return;
-  const root=document.getElementById('content');if(!root)return;
+  const root=document.getElementById('content'),originalChat=document.getElementById('chatBox');if(!root||!originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   let rows=[];try{rows=await api('/api/conversaciones')}catch(_){return}
+  if(!originalChat.isConnected||document.getElementById('chatBox')!==originalChat||Number(LIVE_CHAT_ID)!==Number(conversationId))return;
   const conv=(rows||[]).find(x=>Number(x.id)===Number(conversationId));if(!conv)return;
   const old=document.getElementById('conversationBotMode109');if(old)old.remove();
   const enabled=conv.bot_enabled!==false;
@@ -389,7 +447,7 @@ async function installConversationBotToggle109(conversationId){
   box.style.margin='12px 0';
   box.innerHTML=`<div class="section-title"><div><b>🤖 Respuestas automáticas</b><div class="muted">${enabled?'El bot puede responder en esta conversación.':'Modo manual: el bot no responderá a este chat hasta que lo actives.'}</div></div><button id="toggleConversationBot109" style="width:auto">${enabled?'⏸️ Pausar bot':'▶️ Activar bot'}</button></div>`;
   const chatBox=document.getElementById('chatBox');
-  if(chatBox)chatBox.insertAdjacentElement('beforebegin',box);else root.prepend(box);
+  const target=root.querySelector('.case191-tools');if(target)target.prepend(box);else if(chatBox)chatBox.insertAdjacentElement('beforebegin',box);else root.prepend(box);
   const btn=box.querySelector('#toggleConversationBot109');
   btn.onclick=async()=>{
     btn.disabled=true;
@@ -428,7 +486,7 @@ function home185List(){
   const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
   const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
   info.append(name,issue,meta);
-  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):home185Nav('navHelp');
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):r.conversation_id?openChat(Number(r.conversation_id)):home185Nav('navHelp');
   item.append(avatar,info,button);host.append(item);
  }
 }
@@ -489,7 +547,7 @@ renderGeneralDashboard=async function(){
  try{sessionStorage.setItem('phygital_dashboard_view_v1','general')}catch(_){}
  const content=document.getElementById('content');if(!content)return;
  err('');
- content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-190</span></div></section>';
+ content.innerHTML='<section id="phygitalHome185" aria-label="Centro de atención"><div class="home185-kpis"><button class="home185-kpi" data-home-filter="Esperando asesor"><span class="home185-icon">💬</span><strong data-home-count="waiting">—</strong><b>Esperando asesor</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="En atención humana"><span class="home185-icon">👥</span><strong data-home-count="human">—</strong><b>Atención humana</b><small>Ver detalles →</small></button><button class="home185-kpi" data-home-filter="Chatbot activo"><span class="home185-icon">🤖</span><strong data-home-count="auto">—</strong><b>Chatbot activo</b><small>Ver detalles →</small></button><button class="home185-kpi" id="home185Tickets"><span class="home185-icon">🎫</span><strong data-home-count="tickets">—</strong><b>Tickets abiertos</b><small>Ver detalles →</small></button></div><div class="home185-columns"><section class="home185-panel"><div class="home185-panel-head"><h2>Solicitudes que requieren atención</h2><span class="home185-pending" id="home185Pending">Consultando</span></div><div id="home185Requests" aria-live="polite" class="home185-requests">Consultando solicitudes...</div><div class="home185-panel-footer"><button type="button" id="home185All">Ver bandeja de atención →</button></div></section><section class="home185-panel"><h2>Estado del servicio</h2><div class="home185-service"><span id="home185WA" class="home185-status off">● Consultando</span><b>WhatsApp</b></div><div class="home185-service"><span id="home185Bot" class="home185-status off">● Consultando</span><b>Chatbot</b></div><h3>Distribución de casos abiertos</h3><div id="home185Distribution"></div><div class="home185-callout">ⓘ La atención humana mantiene el chatbot bloqueado hasta que el asesor lo reactive o finalice.</div></section></div><div class="home185-footer"><span id="home185Error" role="status"></span><span>UI 2026.12.10-191</span></div></section>';
  const root=home185Root();
  root.querySelectorAll('[data-home-filter]').forEach(b=>b.onclick=()=>home185Inbox(b.dataset.homeFilter));
  root.querySelector('#home185Tickets').onclick=()=>home185Nav('navTickets');
@@ -568,6 +626,89 @@ async function renderPermissions189(){
 const _perm189Chrome=installHome185Chrome;installHome185Chrome=function(){_perm189Chrome();installPermissions189()};
 
 const _wa190LiveRefresh=typeof liveRefresh==='function'?liveRefresh:null;if(_wa190LiveRefresh){liveRefresh=async function(){if(document.getElementById('phygitalWhatsAppWorkspace'))return;return _wa190LiveRefresh()}};
+
+
+/* UI191: case chats use the same three-panel visual language, but keep
+   their original conversation id, endpoints, permission checks and actions. */
+let case191Opening=0,case191Drafts=new Map(),case191Token='',case191RefreshBusy=false,case191Sending=null;
+function case191Node(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node}
+function case191Current(id,box){return Number(LIVE_CHAT_ID)===Number(id)&&LIVE_VIEW==='chat'&&box&&box.isConnected&&$('chatBox')===box}
+function case191Name(row){return row?.customer_name||row?.contact_name||row?.company_name||'Conversación'}
+function case191Number(row){const v=String(row?.wa_user_id||'');const m=v.match(/(?:^|:)(52[0-9]{10})$/);return m?'+'+m[1]:''}
+function case191Remember(){const token=localStorage.getItem(TK)||'';if(token!==case191Token){case191Token=token;case191Drafts.clear();return}const root=$('case191Workspace'),input=$('replyText');if(root&&input&&case191Sending!==root.dataset.conversation)case191Drafts.set(root.dataset.conversation,input.value)}
+function case191Filter(root,rows,id,query=''){
+ const list=root.querySelector('.case191-list');if(!list)return;
+ const needle=query.trim().toLowerCase(),oldTop=list.scrollTop;
+ list.replaceChildren();
+ for(const row of rows){const name=case191Name(row),number=case191Number(row);if(![name,number,row.company_name,row.state,row.status,row.id].join(' ').toLowerCase().includes(needle))continue;
+  const b=case191Node('button','case191-contact'+(Number(row.id)===Number(id)?' active':''));b.type='button';b.setAttribute('aria-pressed',String(Number(row.id)===Number(id)));
+  const avatar=case191Node('span','case191-avatar',name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());
+  const detail=case191Node('span','case191-contact-text');detail.append(case191Node('strong','',name),case191Node('small','',number||'Caso #'+row.id),case191Node('small','case191-status',({closed:'Finalizada',human_active:'Atención humana',help_pending:'Esperando asesor',bot_paused:'Chatbot pausado',open:'Abierta'})[row.status]||row.status||'Sin estado'));
+  b.append(avatar,detail);b.onclick=()=>{if(Number(row.id)!==Number(id)){case191Remember();openChat(Number(row.id))}};list.append(b);
+ }
+ if(!list.children.length)list.append(case191Node('p','case191-muted','No hay conversaciones coincidentes.'));
+ list.scrollTop=oldTop;
+}
+function case191Arrange(root,id,box,record,rows){
+ if(!case191Current(id,box))return;
+ const host=$('content'),old=[...host.children],back=$('backChats'),input=$('replyText'),send=$('sendReply');
+ const layout=case191Node('div','case191-layout');root.append(layout);
+ const left=case191Node('aside','case191-left'),center=case191Node('section','case191-center'),right=case191Node('aside','case191-right');
+ const top=case191Node('div','case191-top');top.append(case191Node('h2','','💬 Conversación de soporte'),case191Node('span','case191-muted','Expediente #'+id+' · Historial autorizado'));
+ const leftHead=case191Node('div','case191-left-head'),search=case191Node('input');search.placeholder='Buscar conversación, tienda o ticket…';search.setAttribute('aria-label','Buscar conversaciones autorizadas');leftHead.append(case191Node('h3','','Conversaciones'),search);
+ const list=case191Node('div','case191-list');left.append(leftHead,list);
+ const chatHead=case191Node('div','case191-chat-head'),identity=case191Node('div','case191-identity'),name=case191Name(record),avatar=case191Node('span','case191-avatar',name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());
+ identity.append(case191Node('strong','',name),case191Node('small','',case191Number(record)||'Conversación #'+id));
+ const details=case191Node('button','case191-icon','ⓘ');details.type='button';details.title='Mostrar datos y controles del expediente';details.setAttribute('aria-label',details.title);details.setAttribute('aria-expanded','true');details.onclick=()=>{const closed=layout.classList.toggle('case191-hide-right');details.setAttribute('aria-expanded',String(!closed))};
+ if(back){back.textContent='←';back.title='Volver a conversaciones';back.setAttribute('aria-label','Volver a conversaciones');chatHead.append(back)}
+ chatHead.append(avatar,identity,details);
+ const status=case191Node('div','case191-chat-status');status.append(case191Node('span','','● '+(({closed:'Finalizada',human_active:'Atención humana',help_pending:'Esperando asesor',bot_paused:'Chatbot pausado',open:'Conversación abierta'})[record?.status]||'Historial del expediente')));
+ const composer=case191Node('div','case191-composer');
+ if(input&&send){input.placeholder='Escribe un mensaje…';send.textContent='➤ Enviar';composer.append(input,send);input.value=case191Drafts.get(String(id))||input.value;input.addEventListener('input',()=>case191Drafts.set(String(id),input.value));const original=send.onclick;send.onclick=async function(event){if(case191Sending||!input.value.trim()||typeof original!=='function')return;case191Sending=String(id);case191Drafts.delete(String(id));send.disabled=true;try{await original.call(send,event)}finally{case191Sending=null;if(input.isConnected){case191Drafts.set(String(id),input.value);send.disabled=false}}}}else composer.append(case191Node('span','case191-muted','Consulta de historial · Solo lectura'));
+ center.append(chatHead,status,box,composer);
+ const rightHead=case191Node('div','case191-right-head'),close=case191Node('button','case191-icon','×');close.type='button';close.title='Cerrar datos';close.onclick=()=>details.click();rightHead.append(case191Node('h3','','Ticket y cliente'),close);
+ const client=case191Node('div','case191-client');for(const [label,value] of [['Empresa',record?.company_name||'Sin identificar'],['Contacto',case191Number(record)||'Por identificar'],['Conversación','#'+id]]){const field=case191Node('div','case191-field');field.append(case191Node('small','',label),case191Node('strong','',value));client.append(field)}
+ const tools=case191Node('div','case191-tools');right.append(rightHead,client,tools);
+ // Move existing live nodes, not copies. Preserve ticket tracking, case actions,
+ // reply handlers, bot toggle and photographic evidence with their original rights.
+ const excluded=new Set([back,input,send,box]);
+ for(const node of old){if(excluded.has(node)||node===root)continue;if(node.tagName==='H2'&&node.textContent.trim()==='Chat')continue;
+  if(node.tagName==='DIV'&&!node.querySelector('button,input,select,textarea,.card')&&node.children.length===1&&node.firstElementChild?.tagName==='B'&&!node.className)continue;
+  tools.append(node);
+ }
+ layout.append(left,center,right);root.prepend(top);host.replaceChildren(root);
+ if(matchMedia('(max-width:1000px)').matches){layout.classList.add('case191-hide-right');details.setAttribute('aria-expanded','false')}
+ search.oninput=()=>case191Filter(root,rows,id,search.value);case191Filter(root,rows,id);
+ box.scrollTop=box.scrollHeight;
+}
+const _case191OpenChat=openChat;
+openChat=async function(id){
+ id=Number(id);if(!Number.isInteger(id)||id<=0)return;
+ case191Remember();const generation=++case191Opening,token=localStorage.getItem(TK);
+ await _case191OpenChat(id);
+ const box=$('chatBox');if(generation!==case191Opening||!case191Current(id,box)||localStorage.getItem(TK)!==token)return;
+ let rows=[];try{rows=await api('/api/conversaciones')}catch(_){}
+ if(generation!==case191Opening||!case191Current(id,box)||localStorage.getItem(TK)!==token)return;
+ const record=rows.find(x=>Number(x.id)===id)||{id};const root=case191Node('section','case191-workspace');root.id='case191Workspace';root.dataset.conversation=String(id);
+ case191Arrange(root,id,box,record,rows);
+};
+const _case191LiveChat=liveChat;
+liveChat=async function(){
+ const root=$('case191Workspace');if(!root)return _case191LiveChat();
+ const box=$('chatBox'),id=Number(root.dataset.conversation),token=localStorage.getItem(TK);if(case191RefreshBusy||!case191Current(id,box))return;
+ case191RefreshBusy=true;
+ try{
+  const msgs=await api('/api/conversaciones/'+id+'/mensajes');
+  if(!case191Current(id,box)||localStorage.getItem(TK)!==token||$('case191Workspace')!==root)return;
+  const signature=JSON.stringify(msgs);if(root.dataset.messageSignature===signature)return;root.dataset.messageSignature=signature;
+  const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80,top=box.scrollTop;
+  const old=new Map([...box.children].filter(x=>x.dataset.messageKey).map(x=>[x.dataset.messageKey,x]));
+  const nodes=msgs.map((m,i)=>{const key=JSON.stringify([m.id??i,m.direction,m.body,m.created_at,m.sender,m.delivery?.delivery_status]);if(old.has(key))return old.get(key);const bubble=case191Node('div','bubble '+(m.direction==='inbound'?'in':'out'));bubble.dataset.messageKey=key;bubble.append(case191Node('b','',m.direction==='inbound'?'Cliente':m.sender||'Bot'),case191Node('div','',m.body||''),case191Node('div','muted',m.created_at||''));if(m.direction==='outbound'&&m.delivery?.delivery_status)bubble.append(case191Node('div','delivery-state','Estado: '+m.delivery.delivery_status));return bubble});
+  if(!nodes.length)nodes.push(case191Node('div','muted','Sin mensajes.'));
+  const keep=new Set(nodes);for(const node of [...box.children])if(!keep.has(node))node.remove();nodes.forEach((node,i)=>{if(box.children[i]!==node)box.insertBefore(node,box.children[i]||null)});
+  box.scrollTop=nearBottom?box.scrollHeight:top;
+ }catch(_){}finally{case191RefreshBusy=false}
+};
 
 '''
     marker='\n})();'

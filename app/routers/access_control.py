@@ -120,6 +120,34 @@ def update_access(
     return {'status': 'ok'}
 
 
+class PermissionMatrixUpdate(BaseModel):
+    permissions: dict[str, bool]
+
+@router.patch('/api/access-control/users/{user_id}/permissions')
+def update_matrix_permissions(user_id: int, data: PermissionMatrixUpdate,
+    admin: User = Depends(require_primary_admin), db: Session = Depends(get_db)):
+    """Only change selected permissions. Preserve role, active state and company scope."""
+    user=db.get(User,user_id)
+    if not user or user.username=='admin':
+        raise HTTPException(404,'Usuario no encontrado')
+    if not data.permissions or set(data.permissions)-set(PERMISSION_CATALOG):
+        raise HTTPException(422,'Permisos inválidos')
+    current=permissions_for_user(db,user)
+    current.update(data.permissions)
+    row=db.get(UserPermission,user.id)
+    previous=dict(row.permissions or {}) if row else {}
+    updated={**previous,**current,'_configured':True}
+    if row is None:
+        row=UserPermission(user_id=user.id,permissions=updated,updated_by=admin.username)
+        db.add(row)
+    else:
+        row.permissions=updated
+        row.updated_by=admin.username
+    db.add(AuditLog(username=admin.username,action='configurar_matriz_permisos',entity='user',
+        entity_id=str(user.id),details={'changes':data.permissions}))
+    db.commit()
+    return {'permissions':permissions_for_user(db,user)}
+
 @router.get('/api/empresas/listar')
 def scoped_companies(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     companies = visible_companies_query(db, user).order_by(Company.name.asc()).all()

@@ -61,3 +61,13 @@ def test_generated_dashboard_javascript_syntax():
     for script in (dashboard_email_milestone_patch._js(),whatsapp_web_dashboard.JS):
         result=subprocess.run([node,'--check'],input=script,text=True,capture_output=True)
         assert result.returncode==0,result.stderr
+
+
+def test_permission_matrix_is_admin_only_and_uses_existing_grants():
+    from app.routers import dashboard_email_milestone_patch as ui
+    js=ui._js()
+    assert 'navPermissions189' in js
+    assert 'if(!psIsSuperAdmin())' in js
+    assert '/api/whatsapp-web/pilot/workspace/users/' in js
+    assert 'perm189WhatsApp' in js and 'perm189Details' in js
+    assert 'home189InboxAccess' in js

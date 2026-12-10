@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..auth import get_current_user
-from ..services.user_access import allowed_company_ids
+from ..services.user_access import allowed_company_ids, permissions_for_user
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
 from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, WhatsAppWebPhoto, Message, SupportTicket, Store, ConversationChannel, HelpRequest
@@ -1013,6 +1013,7 @@ def _workspace_mode(db, user):
     if grant.get("username") != user.username:
         return "off"
     mode=grant.get("mode","off")
+    if mode=="send" and user.role=="lector":return "read"
     return mode if mode in ("read","send") else "off"
 
 def _workspace_mode_by_id(user_id):
@@ -1053,6 +1054,8 @@ def workspace_grant(user_id: int,data: WorkspaceGrant,_=Depends(require_super_ad
         user=db.get(User,user_id)
         if not user or user.username=="admin":
             raise HTTPException(404,"Usuario no encontrado")
+        if data.mode=="send" and user.role=="lector":
+            raise HTTPException(422,"El rol lector no puede enviar mensajes")
         if data.mode!="off" and (not user.is_active or not _workspace_scope_ok(db,user)):
             raise HTTPException(409,"La bandeja es compartida; el usuario requiere acceso a todas las empresas y estar activo")
         setting=db.get(GlobalSetting,WORKSPACE_ACCESS_KEY)
@@ -1245,11 +1248,49 @@ def workspace_status(user: User=Depends(get_current_user)):
                 "contacts":[{**c,"can_send":bool(mode=="send" and c.get("can_send"))} for c in snapshot.get("contacts",[])]}
 
 
+def _restricted_overview(user):
+    """Operational data is independent of shared inbox access; never return phone numbers here."""
+    with SessionLocal() as db:
+        allowed=allowed_company_ids(db,user)
+        perms=permissions_for_user(db,user)
+        def scope(query,column):
+            return query if allowed is None else query.filter(column.in_(allowed))
+        ticket_visible=any(perms.get(k) for k in ("view_conversations","view_reports","close_cases"))
+        counts=scope(db.query(Company.name,func.count(SupportTicket.id)).join(
+            SupportTicket,SupportTicket.company_id==Company.id
+        ).filter(SupportTicket.status!="closed"),SupportTicket.company_id).group_by(Company.name).all() if ticket_visible else []
+        requests=scope(db.query(HelpRequest).filter(HelpRequest.status=="new"),HelpRequest.company_id) if perms.get("view_requests") else None
+        waiting=requests.count() if requests is not None else None
+        rows=[]
+        if requests is not None:
+            for row in requests.order_by(HelpRequest.created_at.asc()).limit(50).all():
+                company=db.get(Company,row.company_id) if row.company_id else None
+                ticket=scope(db.query(SupportTicket).filter_by(conversation_id=row.conversation_id),SupportTicket.company_id).first() if row.conversation_id and ticket_visible else None
+                store=db.get(Store,ticket.store_id) if ticket and ticket.store_id else None
+                from ..services.ticketing import ticket_code
+                rows.append({"help_id":row.id,"conversation_id":row.conversation_id,
+                    "company":company.name if company else "Sin marca","store":store.name if store else "Por identificar",
+                    "ticket":ticket_code(ticket,company,store) if ticket and ticket_visible else "",
+                    "issue":str(row.body or "Solicitud de asesor")[:240],
+                    "at":row.created_at.replace(tzinfo=timezone.utc).timestamp() if row.created_at else 0})
+        conv=scope(db.query(Conversation),Conversation.company_id)
+        human=conv.filter(Conversation.status=="human_active").count() if perms.get("view_conversations") else None
+        auto=conv.filter(Conversation.status=="open").count() if perms.get("view_conversations") else None
+        account=_account()
+        config=web_bot.config(db,account)
+        bot_enabled=bool(web_bot.selected_stores(db,account)) if allowed is None else bool(config["enabled"] and set(config["company_ids"]).intersection(allowed))
+        return {"connected":bool(_active() and whatsapp_central.exit_code() is None and _state["connection"]=="ready"),
+            "bot_enabled":bot_enabled,"waiting":waiting,"human":human,"auto":auto,
+            "tickets":sum(n for _,n in counts) if ticket_visible else None,
+            "distribution":[{"company":name,"count":n} for name,n in sorted(counts)],
+            "pending":rows,"workspace_access":False,"summary_source":"core"}
+
 @router.get("/workspace/overview")
 def workspace_overview(user: User=Depends(get_current_user)):
-    """Small operational overview; same access gate as the shared inbox."""
+    """Operational overview available independently of inbox access."""
     with _lock:
-        _workspace_require(user)
+        if _workspace_mode_by_id(user.id)=="off":
+            return _restricted_overview(user)
         snapshot=_workspace_case_snapshot(status(None),user)
         contacts=snapshot.get("contacts",[])
         pending=[c for c in contacts if c.get("bot_mode")=="human" and not c.get("owner_id")]
@@ -1279,7 +1320,7 @@ def workspace_overview(user: User=Depends(get_current_user)):
                 "waiting":len(pending),"human":sum(c.get("bot_mode")=="human" and bool(c.get("owner_id")) for c in contacts),
                 "auto":sum(c.get("bot_mode")=="auto" for c in contacts) if snapshot.get("automatic_replies") else 0,
                 "tickets":sum(n for _,n in counts),"distribution":[{"company":name,"count":n} for name,n in sorted(counts)],
-                "pending":rows[:50]}
+                "pending":rows[:50],"workspace_access":True,"summary_source":"whatsapp_web"}
 
 @router.get("/workspace/photo/{cursor}")
 def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(get_current_user)):

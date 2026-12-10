@@ -560,3 +560,50 @@ def test_photo_received_in_auto_timed_human_and_closed_modes(monkeypatch):
             assert db.query(WhatsAppWebPhoto).count()==4
     finally:
         p.stop(None)
+
+
+def test_overview_without_whatsapp_grant_preserves_company_scope():
+    from app.models import UserPermission, UserCompanyAccess, Conversation, HelpRequest, SupportTicket
+    with p.SessionLocal() as db:
+        user=User(username="restricted-reader",password_hash="test",role="lector",is_active=True)
+        a=Company(company_key="scope-a",name="Visible")
+        b=Company(company_key="scope-b",name="Invisible")
+        db.add_all([user,a,b]);db.flush()
+        db.add(UserPermission(user_id=user.id,permissions={"_company_scope_configured":True}))
+        db.add(UserCompanyAccess(user_id=user.id,company_id=a.id))
+        for company in (a,b):
+            conv=Conversation(company_id=company.id,wa_user_id="private",status="open")
+            db.add(conv);db.flush()
+            db.add(SupportTicket(company_id=company.id,conversation_id=conv.id,subject="Caso"))
+            db.add(HelpRequest(company_id=company.id,conversation_id=conv.id,wa_user_id="private",body="Caso"))
+        db.commit();db.refresh(user);db.expunge(user)
+    result=p.workspace_overview(user)
+    assert result["workspace_access"] is False
+    assert result["tickets"]==1 and result["waiting"]==1
+    assert result["distribution"]==[{"company":"Visible","count":1}]
+    assert result["pending"][0]["company"]=="Visible"
+    assert "recipient" not in result["pending"][0]
+    with pytest.raises(HTTPException):
+        p.workspace_status(user)
+    with pytest.raises(HTTPException) as exc:
+        p.workspace_grant(user.id,p.WorkspaceGrant(mode="send"),None)
+    assert exc.value.status_code==422
+
+
+def test_permission_matrix_update_preserves_company_scope():
+    from app.routers.access_control import update_matrix_permissions, PermissionMatrixUpdate
+    from app.models import AuditLog
+    with p.SessionLocal() as db:
+        AuditLog.__table__.create(db.get_bind(),checkfirst=True)
+        admin=User(username="admin",password_hash="test",role="admin",is_active=True)
+        user=User(username="operator",password_hash="test",role="operador",is_active=True)
+        company=Company(company_key="matrix",name="Matriz")
+        db.add_all([admin,user,company]);db.flush()
+        db.add(UserPermission(user_id=user.id,permissions={"_company_scope_configured":True}))
+        db.add(UserCompanyAccess(user_id=user.id,company_id=company.id))
+        db.commit()
+        result=update_matrix_permissions(user.id,PermissionMatrixUpdate(permissions={"view_reports":True}),admin,db)
+        assert result["permissions"]["view_reports"] is True
+        assert result["permissions"]["view_requests"] is True
+        assert user.role=="operador"
+        assert p.allowed_company_ids(db,user)=={company.id}

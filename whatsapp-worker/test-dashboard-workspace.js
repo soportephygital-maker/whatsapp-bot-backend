@@ -35,6 +35,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
   assert(root,'workspace did not open');
   const layout=root.querySelector('.wa-layout');
   assert.equal(layout.children.length,3);
+  const tabs=root.querySelector('.wa190-filters');assert.equal(tabs.parentElement,root);assert.equal(tabs.children.length,7);assert(tabs.textContent.includes('Todas · 2'));
   assert(root.querySelector('.wa190-details'));
   assert(root.querySelector('.wa190-composer'));
   assert(root.querySelector('.wa190-transcript').textContent.includes('Mensaje de Ana'));

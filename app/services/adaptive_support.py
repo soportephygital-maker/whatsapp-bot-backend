@@ -4,6 +4,8 @@ No network, no autonomous ticket actions, no model-weight training. The tree
 is read on every turn so dashboard edits remain the source of procedures.
 """
 import re
+from collections import Counter
+from difflib import SequenceMatcher
 from dataclasses import dataclass
 from .ai_pretraining import normalized
 from ..models import AILearningPoint, Message
@@ -88,6 +90,42 @@ def _candidates(nodes, state):
                     phrases.add(term)
             yield dest, phrases, str(opt.get('respuesta') or opt.get('response') or _node_message(nodes,dest)).strip()
 
+def _features(text):
+    words = normalized(text).split()
+    counts = Counter('w:'+w for w in words if w not in GENERIC_WORDS)
+    for i in range(len(words)-1):
+        counts['p:'+' '.join(words[i:i+2])] += 1
+    compact = ' '.join(words)
+    for i in range(max(0,len(compact)-2)):
+        counts['c:'+compact[i:i+3]] += 1
+    return counts
+
+def _similarity(text, phrase):
+    # Compare contiguous spans with learned examples to tolerate extra words
+    # and misspellings. Require at least two words; never infer from one token.
+    words = text.split()
+    size = len(phrase.split())
+    if size < 2:
+        return 0.0
+    target = _features(phrase)
+    scores = []
+    for n in range(max(2,size-1),min(len(words),size+1)+1):
+        for i in range(len(words)-n+1):
+            span = ' '.join(words[i:i+n])
+            if span.startswith(('no es ','no esta ','no tiene ','no hay ')):
+                continue
+            # Negation changes meaning. Do not classify positive vs negative
+            # phrases by spelling similarity alone.
+            if ('no' in span.split()) != ('no' in phrase.split()):
+                continue
+            a = _features(span)
+            dot = sum(v*target.get(k,0) for k,v in a.items())
+            den = (sum(v*v for v in a.values())*sum(v*v for v in target.values()))**.5
+            cosine = dot/den if den else 0
+            spelling = SequenceMatcher(None,span,phrase,autojunk=False).ratio()
+            scores.append(.6*cosine+.4*spelling)
+    return max(scores,default=0.0)
+
 def _approved_answer(db, company_id, text):
     terms = _tokens(text)
     if len(terms) < 2:
@@ -139,6 +177,11 @@ def guide(db, *, tree, company_id, conversation_id, state, current_state, text, 
     if not action.startswith('no_match') and current_state not in GENERIC_DESTINATIONS:
         return None
     ranked = {}
+    uncertain = any(contains(clean,p) for p in ('tal vez','no estoy seguro','no se si','quizas','creo que'))
+    if uncertain and action.startswith('no_match'):
+        return Guidance('Antes de indicarte un procedimiento, ¿puedes confirmar qué observas en el equipo?',state,'clarification','low')
+    if uncertain:
+        return None
     for dest,phrases,reply in _candidates(nodes,state):
         if not reply or '[NUMERO_TICKET]' in reply:
             continue
@@ -148,6 +191,22 @@ def guide(db, *, tree, company_id, conversation_id, state, current_state, text, 
             score=max(scores)
             if dest not in ranked or score>ranked[dest][0]:
                 ranked[dest]=(score,reply)
+    # Conservative example-based classifier only when no exact phrase matched.
+    # Competing labels or uncertain results stay in the clarification path.
+    if not ranked and len(clean.split()) <= 60 and not any(w in clean.split() for w in ('quizas','supongo','parece','posible')):
+        fuzzy = {}
+        for dest,phrases,reply in _candidates(nodes,state):
+            if not reply or '[NUMERO_TICKET]' in reply:
+                continue
+            score = max((_similarity(clean,p) for p in phrases if len(p.split())>=2),default=0.0)
+            if score >= .82 and (dest not in fuzzy or score>fuzzy[dest][0]):
+                fuzzy[dest]=(score,reply)
+        choices=sorted(fuzzy.items(),key=lambda item:item[1][0],reverse=True)
+        if choices and (len(choices)==1 or choices[0][1][0]-choices[1][1][0]>=.12):
+            dest,(_,reply)=choices[0]
+            return Guidance('Entiendo. Revisemos ese síntoma.\n\n'+reply,dest,'example_classifier:'+dest,'medium')
+        if len(choices)>1:
+            return Guidance('Para no indicarte un procedimiento equivocado, ¿qué síntoma observas exactamente?',state,'clarification','low')
     ordered=sorted(ranked.items(),key=lambda item:item[1][0],reverse=True)
     if len(ordered)==1 or (len(ordered)>1 and ordered[0][1][0]>=ordered[1][1][0]+2):
         dest,(_,reply)=ordered[0]

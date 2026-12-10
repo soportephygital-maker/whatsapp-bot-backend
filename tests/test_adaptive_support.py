@@ -47,3 +47,16 @@ class AdaptiveSupportTests(unittest.TestCase):
 
     def test_no_explicit_ticket_intercept(self):
         self.assertIsNone(self.run_guide('Quiero consultar mi ticket'))
+
+    def test_uncertainty_does_not_advance(self):
+        result=self.run_guide('No estoy seguro si quedo en negro')
+        self.assertEqual(result.state,'menu')
+        self.assertEqual(result.source,'clarification')
+
+    def test_typo_example_similarity(self):
+        from app.services.adaptive_support import _similarity
+        self.assertGreater(_similarity('la pantalla quedo en negor','quedo en negro'),.7)
+
+    def test_negation_changes_similarity(self):
+        from app.services.adaptive_support import _similarity
+        self.assertEqual(_similarity('no funciona','si funciona'),0)

@@ -149,9 +149,9 @@ JS = r"""
    if(!account||!recipient)return;
    try{
     const d=await api('pilot/workspace/case?account='+encodeURIComponent(account)+'&recipient='+encodeURIComponent(recipient));
-    if(panel!==container||request!==caseRequest||recipient!==activeRecipient||account!==viewAccount)return;
+    if(panel!==container||!container.isConnected||request!==caseRequest||recipient!==activeRecipient||account!==viewAccount)return;
     caseData=d;caseDataRecipient=recipient;caseDataAccount=account;renderCase();
-   }catch(e){if(request===caseRequest){caseData=null;caseFeedback.textContent=e.message;renderCase()}}
+   }catch(e){if(panel===container&&container.isConnected&&request===caseRequest){caseData=null;caseFeedback.textContent=e.message;renderCase()}}
   }
   async function caseUpdate(action,extra={}){
    if(!sendView||!activeRecipient||!viewAccount)return;
@@ -169,6 +169,7 @@ JS = r"""
   addNote.onclick=()=>{if(noteInput.value.trim())caseUpdate('note',{text:noteInput.value.trim()})};
   notesToggle.ontoggle=()=>{if(notesToggle.open)loadCase()};
   function renderCase(){
+   if(panel!==container||!container.isConnected)return;
    const c=contacts.find(c=>c.phone===activeRecipient);
    casePanel.hidden=!c;if(!c)return;
    const infoKey=JSON.stringify([c.phone,c.name,c.company_name,c.company,c.store_name,c.store,c.ticket_code,c.owner_name,c.position]);

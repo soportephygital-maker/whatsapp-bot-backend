@@ -917,10 +917,12 @@ def inbound(data: Inbound, _=Depends(_worker)):
             if thread.conversation_id:
                 case=db.get(Conversation,thread.conversation_id)
                 ticket=db.query(SupportTicket).filter_by(conversation_id=thread.conversation_id).first()
-                if case and ticket and ticket.status!="closed" and (mode=="human" or case.status in ("bot_paused","human_active","help_pending")):
-                    thread.mode="human"
-                    thread.pause_until=0
-                    mode="human"
+                human_case=bool(case and (mode=="human" or case.status in ("bot_paused","human_active","help_pending")))
+                if case and ticket and ticket.status!="closed" and (human_case or data.is_photo):
+                    if human_case:
+                        thread.mode="human"
+                        thread.pause_until=0
+                        mode="human"
                     # Persist actual inbound text/photos in the same case transcript.
                     key="web-case:"+hashlib.sha256((account+"|"+data.provider_id).encode()).hexdigest()
                     if not db.query(Message.id).filter_by(provider_message_id=key).first():

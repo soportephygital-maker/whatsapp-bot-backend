@@ -7,9 +7,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user, require_admin, require_operator
+from ..auth import get_current_user, require_admin, require_operator, require_primary_admin
 from ..database import get_db
-from ..models import AIAdminMessage, AILearningPoint, CaseAttachment, Company, Conversation, Message, Store, SupportTicket, User
+from ..models import AIAdminMessage, AILearningPoint, AuditLog, CaseAttachment, Company, Conversation, Message, Store, SupportTicket, User, WhatsAppWebPhoto, WhatsAppPilotMessage, WhatsAppWebThread, WhatsAppPilotAccount
 from ..services.ai_learning import admin_chat, learning_status
 from ..services.case_event_notifications import send_case_event_email
 from ..services.case_reports import build_chat_pdf, build_summary_pdf
@@ -160,16 +160,31 @@ def list_attachments(ticket_id: int, _: User = Depends(get_current_user), db: Se
 @router.post('/tickets/{ticket_id}/adjuntos')
 async def upload_attachment(ticket_id: int, file: UploadFile = File(...), message_id: int | None = None, operator: User = Depends(require_operator), db: Session = Depends(get_db)):
     ticket = _ticket_or_404(ticket_id, db)
+    _check_photo_ticket(db, operator, ticket)
     data = await file.read(MAX_ATTACHMENT_BYTES + 1)
     if len(data) > MAX_ATTACHMENT_BYTES:
         raise HTTPException(status_code=413, detail='El archivo excede 15 MB')
+    if not data:
+        raise HTTPException(status_code=422, detail='El archivo está vacío')
+    if not message_id and (file.content_type or '').startswith('image/'):
+        # Legacy Android uploads may omit the message id. Only link when there
+        # is one unambiguous unlinked inbound photo marker in this ticket.
+        candidates = db.query(Message).filter(Message.conversation_id==ticket.conversation_id,
+            Message.direction=='inbound', Message.body.ilike('%imagen recibida%')).order_by(Message.id.desc()).limit(40).all()
+        candidates = [m for m in candidates if not db.query(CaseAttachment.id).filter_by(message_id=m.id).first()]
+        if len(candidates)==1:
+            message_id=candidates[0].id
     if message_id:
         message = db.get(Message, message_id)
         if not message or message.conversation_id != ticket.conversation_id:
             raise HTTPException(status_code=422, detail='El mensaje no pertenece a este caso')
+        existing=db.query(CaseAttachment).filter_by(ticket_id=ticket.id,message_id=message.id).all()
+        for saved in existing:
+            if saved.data==data:
+                return {'status':'ok','id':saved.id,'filename':saved.filename,'size_bytes':saved.size_bytes,'message_id':message.id}
     row = CaseAttachment(ticket_id=ticket.id, message_id=message_id, filename=(file.filename or 'archivo')[:255], content_type=(file.content_type or 'application/octet-stream')[:120], size_bytes=len(data), data=data, source='dashboard', uploaded_by=operator.username)
     db.add(row); db.commit(); db.refresh(row)
-    return {'status': 'ok', 'id': row.id, 'filename': row.filename, 'size_bytes': row.size_bytes}
+    return {'status': 'ok', 'id': row.id, 'filename': row.filename, 'size_bytes': row.size_bytes, 'message_id':row.message_id}
 
 
 @router.get('/tickets/{ticket_id}/adjuntos/{attachment_id}')
@@ -306,3 +321,78 @@ def ai_chat_history(admin: User = Depends(require_admin), db: Session = Depends(
     _primary_admin(admin)
     rows = db.query(AIAdminMessage).filter(AIAdminMessage.username == admin.username).order_by(AIAdminMessage.id.desc()).limit(80).all()
     return [{'id': r.id, 'role': r.role, 'body': r.body, 'created_at': r.created_at} for r in reversed(rows)]
+
+
+# UI207: an explicit, audited evidence import from the approved Web account.
+# Never infer identity from a display name, company, or close timestamps.
+class WebEvidenceImport(BaseModel):
+    web_message_id: int
+    message_id: int
+    confirmed: bool = False
+
+
+def _web_evidence_account(db):
+    account=db.get(WhatsAppPilotAccount,1)
+    if not account:
+        raise HTTPException(status_code=409,detail='No hay una cuenta Web aprobada')
+    return account.phone
+
+
+@router.get('/tickets/{ticket_id}/web-evidence')
+def list_web_evidence(ticket_id:int,user:User=Depends(require_primary_admin),db:Session=Depends(get_db)):
+    ticket=_ticket_or_404(ticket_id,db)
+    _check_photo_ticket(db,user,ticket)
+    account=_web_evidence_account(db)
+    rows=db.query(WhatsAppPilotMessage,WhatsAppWebPhoto.size_bytes).join(
+        WhatsAppWebPhoto,WhatsAppWebPhoto.message_id==WhatsAppPilotMessage.id
+    ).filter(WhatsAppPilotMessage.account==account,WhatsAppPilotMessage.direction=='inbound').order_by(
+        WhatsAppPilotMessage.at.desc()).limit(100).all()
+    result=[]
+    for message,size in rows:
+        thread=db.get(WhatsAppWebThread,(account,message.recipient))
+        case=db.get(Conversation,thread.conversation_id) if thread and thread.conversation_id else None
+        company=db.get(Company,case.company_id) if case and case.company_id else None
+        result.append({'id':message.id,'recipient':message.recipient,'at':message.at,'size_bytes':size,
+            'current_company':company.name if company else 'Sin identificar',
+            'current_conversation_id':case.id if case else None})
+    return result
+
+
+@router.get('/tickets/{ticket_id}/web-evidence/{web_message_id}')
+def preview_web_evidence(ticket_id:int,web_message_id:int,user:User=Depends(require_primary_admin),db:Session=Depends(get_db)):
+    _check_photo_ticket(db,user,_ticket_or_404(ticket_id,db))
+    row=db.query(WhatsAppWebPhoto).join(WhatsAppPilotMessage,WhatsAppPilotMessage.id==WhatsAppWebPhoto.message_id).filter(
+        WhatsAppPilotMessage.id==web_message_id,WhatsAppPilotMessage.account==_web_evidence_account(db),
+        WhatsAppPilotMessage.direction=='inbound').first()
+    if not row:
+        raise HTTPException(status_code=404,detail='Fotografía no disponible')
+    return Response(row.data,media_type=row.content_type,headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
+@router.post('/tickets/{ticket_id}/web-evidence')
+def import_web_evidence(ticket_id:int,data:WebEvidenceImport,user:User=Depends(require_primary_admin),db:Session=Depends(get_db)):
+    ticket=_ticket_or_404(ticket_id,db)
+    _check_photo_ticket(db,user,ticket)
+    if not data.confirmed:
+        raise HTTPException(status_code=422,detail='Confirma que la fotografía pertenece a este expediente')
+    message=db.query(Message).filter_by(id=data.message_id,conversation_id=ticket.conversation_id,direction='inbound').with_for_update().first()
+    if not message:
+        raise HTTPException(status_code=422,detail='El mensaje no pertenece a este expediente')
+    if not any(word in (message.body or '').lower() for word in ('imagen recibida','foto recibida','fotografía recibida','fotografía detectada')):
+        raise HTTPException(status_code=422,detail='Selecciona un mensaje de imagen')
+    photo=db.query(WhatsAppWebPhoto).join(WhatsAppPilotMessage,WhatsAppPilotMessage.id==WhatsAppWebPhoto.message_id).filter(
+        WhatsAppPilotMessage.id==data.web_message_id,WhatsAppPilotMessage.account==_web_evidence_account(db),
+        WhatsAppPilotMessage.direction=='inbound').first()
+    if not photo:
+        raise HTTPException(status_code=404,detail='Fotografía no disponible')
+    for existing in db.query(CaseAttachment).filter_by(ticket_id=ticket.id,message_id=message.id).all():
+        if existing.data==photo.data:
+            return {'status':'ok','id':existing.id,'duplicate':True}
+    row=CaseAttachment(ticket_id=ticket.id,message_id=message.id,filename='whatsapp-web-'+str(data.web_message_id)+'.jpg',
+        content_type=photo.content_type,size_bytes=photo.size_bytes,data=photo.data,source='whatsapp_web_verified',uploaded_by=user.username)
+    db.add(row)
+    db.flush()
+    db.add(AuditLog(username=user.username,action='web_evidence_manually_verified',entity='support_ticket',entity_id=str(ticket.id),
+        details={'attachment_id':row.id,'message_id':message.id,'web_message_id':data.web_message_id}))
+    db.commit()
+    return {'status':'ok','id':row.id,'message_id':message.id}

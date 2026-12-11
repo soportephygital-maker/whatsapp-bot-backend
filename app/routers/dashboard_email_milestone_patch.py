@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.11-205'
+UI_VERSION = '2026.12.11-206'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -610,7 +610,7 @@ if(_openChat109){
 let home185Busy=false,home185Boot=false,home185Rows=[],home185Timer=null,home189InboxAccess=false;
 const home185Root=()=>document.getElementById('phygitalHome185');
 function home185Nav(id){const b=document.getElementById(id);if(b&&!b.hidden&&!b.classList.contains('h')&&!b.classList.contains('ps-permission-hidden'))b.click()}
-function home185Inbox(filter='Todas',recipient=''){if(!home189InboxAccess){home185Nav(filter==='Esperando asesor'||filter==='Todas'?'navHelp':'navConv');return}document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
+function home185Inbox(filter='Todas',recipient=''){if(!recipient&&['Todas','Esperando asesor','En atención humana'].includes(filter)){home185Nav('navTickets');return}if(!home189InboxAccess){home185Nav(filter==='Esperando asesor'||filter==='Todas'?'navHelp':'navConv');return}document.dispatchEvent(new CustomEvent('phygital:open-inbox',{detail:{filter,recipient}}))}
 function home185FormatAge(at){if(!at)return 'Hora no disponible';const min=Math.max(0,Math.floor((Date.now()/1000-at)/60));return min<1?'Ahora':min<60?'Hace '+min+' min':min<1440?'Hace '+Math.floor(min/60)+' h':'Hace '+Math.floor(min/1440)+' d'}
 function home185List(){
  const root=home185Root();if(!root)return;
@@ -626,7 +626,7 @@ function home185List(){
   const issue=document.createElement('div');issue.className='home185-issue';issue.textContent=r.issue;
   const meta=document.createElement('small');meta.textContent=home185FormatAge(r.at)+(r.ticket?' · '+r.ticket:'');
   info.append(name,issue,meta);
-  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.recipient?'Atender':'Ver solicitud';button.onclick=()=>r.recipient?home185Inbox('Todas',r.recipient):r.conversation_id?openChat(Number(r.conversation_id)):home185Nav('navHelp');
+  const button=document.createElement('button');button.type='button';button.className='home185-primary';button.textContent='Atender';button.textContent=r.conversation_id?'Atender':'Ver solicitud';button.onclick=()=>r.conversation_id?openChat(Number(r.conversation_id)):r.recipient?home185Inbox('Todas',r.recipient):home185Nav('navHelp');
   item.append(avatar,info,button);host.append(item);
  }
 }
@@ -1246,11 +1246,12 @@ document.addEventListener('click',e=>{if(e.target.closest?.('#logoutBtn,.ps-side
 let desk205Gen=0,desk205ChatGen=0,desk205Record=null,desk205Rows=[],desk205Selection={active:null,closed:null};
 const desk205Url='/api/case-desk';
 function desk205Nav(bucket){markDashboardNavActive(bucket==='closed'?'navConv':'navTickets')}
-function desk205Label(r){return r.bucket==='closed'?'Cerrado':r.status==='help_pending'?'Pendiente de atención':['human_active','bot_paused'].includes(r.status)?'En atención':'Abierto'}
+function desk205Label(r){return r.bucket==='closed'?'Cerrado':r.advisor_status==='new'?'Pendiente de asesor':r.advisor_status==='reviewing'?'En atención humana':r.status==='help_pending'?'Pendiente de atención':['human_active','bot_paused'].includes(r.status)?'En atención':'Abierto'}
+function desk206Channel(r){return r.channel==='web'?'WhatsApp Web':r.channel==='android'?'Notificaciones Android':'Canal de origen'}
 function desk205Name(r){return r.customer_name||case191Number(r)||r.wa_user_id||'Contacto'}
 function desk205Card(r){
  const card=case191Node('article','case205-card'),meta=case191Node('div','case205-meta');
- meta.append(case191Node('span','case205-state'+(r.bucket==='closed'?' closed':''),desk205Label(r)),case191Node('span','',r.company_name||'Sin empresa'),case191Node('span','',r.store_name||'Sin tienda'));
+ meta.append(case191Node('span','case205-state'+(r.bucket==='closed'?' closed':''),desk205Label(r)),case191Node('span','',r.company_name||'Sin empresa'),case191Node('span','',r.store_name||'Sin tienda'),case191Node('span','case205-state',desk206Channel(r)));
  card.append(case191Node('h3','',r.ticket_code||'Conversación #'+r.id),meta,case191Node('strong','',desk205Name(r)));
  if(r.description)card.append(case191Node('p','',String(r.description).slice(0,240)));
  card.append(case191Node('small','muted',history192Date(r.bucket==='closed'?r.closed_at||r.updated_at:r.opened_at||r.updated_at)));
@@ -1284,7 +1285,7 @@ case191Arrange=function(root,id,box,record,rows){
  if(!root.isConnected||!record||!['active','closed'].includes(record.bucket))return;
  const bucket=record.bucket,back=$('backChats'),top=root.querySelector('.case191-top h2'),left=root.querySelector('.case191-left-head h3'),state=root.querySelector('.case191-chat-status'),composer=root.querySelector('.case191-composer');
  desk205Nav(bucket);if(back){back.title=bucket==='closed'?'Volver al historial':'Volver a tickets';back.onclick=()=>desk205List(bucket,desk205Selection[bucket])}
- if(top)top.textContent=bucket==='closed'?'Historial · Expediente cerrado':'Ticket en atención';if(left)left.textContent=bucket==='closed'?'Conversaciones cerradas':'Tickets activos';if(state)state.textContent='● '+desk205Label(record)+' · '+(record.ticket_code||'Conversación #'+id);
+ if(top)top.textContent=bucket==='closed'?'Historial · Expediente cerrado':'Ticket en atención';if(left)left.textContent=bucket==='closed'?'Conversaciones cerradas':'Tickets activos';if(state)state.textContent='● '+desk205Label(record)+' · '+(record.ticket_code||'Conversación #'+id)+' · '+desk206Channel(record);
  if(bucket==='closed'&&composer){
   composer.replaceChildren(case191Node('span','case191-muted','Expediente cerrado · Solo lectura'));
   if(record.can_create){const create=case191Node('button','','+ Nueva solicitud / ticket');create.type='button';composer.append(create);create.onclick=()=>{
@@ -1360,7 +1361,12 @@ def _desk205_record(db, user, row):
     conversation, ticket, company, store = row
     bucket = ('closed' if ticket.status == 'closed' else 'active') if ticket else (
         'closed' if conversation.status == 'closed' else 'other')
+    channel = db.query(ConversationChannel).filter_by(conversation_id=conversation.id).first()
+    route = channel.phone_number_id if channel and channel.phone_number_id else ''
+    request = db.query(HelpRequest).filter(HelpRequest.conversation_id == conversation.id, HelpRequest.status.in_(['new','reviewing'])).order_by(HelpRequest.id.desc()).first()
     return {
+        'channel': 'web' if route.startswith('web:') else 'android' if route.startswith('android:') else 'other',
+        'advisor_status': request.status if request else '',
         'id': conversation.id, 'company_id': conversation.company_id,
         'company_name': company.name if company else 'Sin empresa',
         'wa_user_id': conversation.wa_user_id, 'state': conversation.state,

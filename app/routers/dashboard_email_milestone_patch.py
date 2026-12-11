@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.10-199'
+UI_VERSION = '2026.12.10-200'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -429,6 +429,48 @@ def _html() -> str:
 #companies199 [hidden]{display:none!important}
 @media(max-width:1150px){#companies199 .co199-layout{grid-template-columns:minmax(190px,27%) minmax(0,1fr)}#companies199 .co199-main>.two{grid-template-columns:1fr}}
 @media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:300px}#companies199 .co199-main{min-height:0;padding:12px}}
+
+/* UI200: compact company workspace; do not scale the browser or other modules. */
+.ps-main:has(#companies199){padding:10px 12px!important}
+.ps-main:has(#companies199)>.ps-topbar{margin-bottom:10px!important;gap:10px!important}
+.ps-main:has(#companies199) #content.card{min-height:0!important}
+#companies199{gap:8px;font-size:13px;line-height:1.4}
+#companies199 .co199-title h2{font-size:19px!important;margin:0 0 2px!important}
+#companies199 .co199-title p{font-size:12px}
+#companies199 .co199-layout{grid-template-columns:clamp(180px,20%,230px) minmax(0,1fr);gap:8px;min-height:0}
+#companies199 .co199-sidebar,#companies199 .co199-main{border-radius:10px;min-height:0}
+#companies199 .co199-sidebar{padding:8px;gap:6px;top:8px;max-height:calc(100dvh - 94px)}
+#companies199 .co199-main{padding:10px;gap:8px}
+#companies199 .co199-heading{gap:5px}
+#companies199 .co199-heading h3{font-size:12px!important}
+#companies199 .co199-list{gap:5px}
+#companies199 .co199-list .company-list-row{gap:2px}
+#companies199 .co199-list button[data-company-key],#companies199 .co199-company{padding:6px 8px!important;gap:7px;min-height:38px;line-height:1.25}
+#companies199 .co199-avatar{width:27px;height:27px;font-size:11px;border-radius:6px}
+#companies199 .co199-name{gap:2px}
+#companies199 .co199-name strong,#companies199 .co199-name b{font-size:12px}
+#companies199 .co199-name small,#companies199 .co199-name .muted{font-size:10px}
+#companies199 .co199-main>h2{font-size:18px!important;margin:0!important}
+#companies199 .co199-main h3{font-size:15px!important;margin:0 0 6px!important}
+#companies199 .co199-main h4{font-size:13px!important;margin:8px 0 5px!important}
+#companies199 .co199-main p{margin:4px 0 7px}
+#companies199 .co199-main .card{padding:10px!important;margin:6px 0;border-radius:9px!important;min-width:0}
+#companies199 .co199-main>.card,#companies199 .co199-main>.two{margin:0!important}
+#companies199 .co199-main .two,#companies199 .co199-main .three{gap:8px}
+#companies199 .co199-main .section-title,#companies199 .co199-main .toolbar{gap:6px}
+#companies199 input:not([type=checkbox]):not([type=radio]):not([type=color]),#companies199 select,#companies199 textarea,#companies199 button{font-size:12px!important;line-height:1.35;padding:6px 8px!important;margin:3px 0;border-radius:7px!important}
+#companies199 input[type=checkbox],#companies199 input[type=radio]{width:auto}
+#companies199 .co199-main textarea:not(.nodeMessage){min-height:56px}
+#companies199 .co199-main .muted,#companies199 .co199-main label{font-size:12px!important}
+#companies199 .co199-main .row{padding:7px 0}
+#companies199 .co199-main .badge{font-size:10px;padding:2px 6px}
+#companies199 .co199-tabs{gap:4px;padding-bottom:6px}
+#companies199 .co199-tabs button,#companies199 .co199-heading button{font-size:11px!important;padding:5px 7px!important;margin:0!important}
+#companies199 .co199-list .delete-empty-company{font-size:10px!important;padding:3px 6px!important;margin:0!important}
+#companies199 .co199-main .node{padding:9px;margin:8px 0}
+#companies199 .co199-main .option{padding:6px 8px;margin:5px 0}
+@media(min-width:1000px){#companies199 .co199-main>.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:220px}#companies199 .co199-main{padding:8px}}
 </style></head>''', 1)
     return html
 

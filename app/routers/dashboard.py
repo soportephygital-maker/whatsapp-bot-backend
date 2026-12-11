@@ -10,6 +10,8 @@ from ..schemas import ConversationReply, HelpRequestStatus, UIAuditEvent
 from ..services.escalation import process_help_escalations
 from ..services.notifications import audience_for_role, emit_notification
 from ..services.whatsapp import send_text_message
+from ..services.user_access import require_company_access
+from ..models import SupportTicket
 
 router = APIRouter(prefix='/api', tags=['dashboard'])
 OWNER_ALIAS_KEY = 'owner_display_alias'
@@ -173,6 +175,16 @@ def reply_conversation(conversation_id: int, data: ConversationReply, user: User
         raise HTTPException(status_code=400, detail='La respuesta no puede estar vacía')
     channel = db.query(ConversationChannel).filter(ConversationChannel.conversation_id == conversation.id).first()
     sender_id = channel.phone_number_id if channel else None
+    require_company_access(db, user, conversation.company_id)
+    ticket = db.query(SupportTicket).filter_by(conversation_id=conversation.id).first()
+    if ticket and ticket.status == 'closed':
+        raise HTTPException(status_code=409, detail='El ticket está cerrado. Crea una nueva solicitud desde el historial.')
+    if sender_id and sender_id.startswith('web:'):
+        # Release the read transaction before the Web worker takes its own lock.
+        uid = user.id
+        db.rollback()
+        from . import whatsapp_web_pilot
+        return whatsapp_web_pilot.send_unified_case(conversation_id, text, uid)
     if sender_id and sender_id.startswith('android:'):
         device_id = sender_id.split(':', 1)[1]
         context = _latest_android_context(db, conversation.id)

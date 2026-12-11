@@ -1033,7 +1033,7 @@ class WorkspaceGrant(BaseModel):
 def workspace_access(user: User=Depends(get_current_user)):
     with _lock:
         mode=_workspace_mode_by_id(user.id)
-        return {"mode":mode,"enabled":mode!="off"}
+        return {"mode":mode,"enabled":mode!="off","account":_account() if mode in ("admin","send") else "", "connected":bool(mode in ("admin","send") and _active() and whatsapp_central.exit_code() is None and _state["connection"]=="ready")}
 
 @router.get("/workspace/users")
 def workspace_users(_=Depends(require_super_admin)):
@@ -1235,7 +1235,7 @@ def _workspace_case_snapshot(snapshot,user):
     return snapshot
 
 @router.get("/workspace/status")
-def workspace_status(user: User=Depends(get_current_user)):
+def workspace_status(user: User=Depends(require_super_admin)):
     with _lock:
         mode=_workspace_require(user)
         snapshot=_workspace_case_snapshot(status(None),user)
@@ -1289,7 +1289,7 @@ def _restricted_overview(user):
 def workspace_overview(user: User=Depends(get_current_user)):
     """Operational overview available independently of inbox access."""
     with _lock:
-        if _workspace_mode_by_id(user.id)=="off":
+        if _workspace_mode_by_id(user.id)!="admin":
             return _restricted_overview(user)
         snapshot=_workspace_case_snapshot(status(None),user)
         contacts=snapshot.get("contacts",[])
@@ -1323,7 +1323,7 @@ def workspace_overview(user: User=Depends(get_current_user)):
                 "pending":rows[:50],"workspace_access":True,"summary_source":"whatsapp_web"}
 
 @router.get("/workspace/photo/{cursor}")
-def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(get_current_user)):
+def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(require_super_admin)):
     _require_enabled()
     with _lock:
         _workspace_require(user)
@@ -1342,7 +1342,7 @@ def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(get_c
                 "Content-Disposition":'inline; filename="foto.jpg"'})
 
 @router.get("/workspace/history")
-def workspace_history(recipient: str,before: int=0,user: User=Depends(get_current_user)):
+def workspace_history(recipient: str,before: int=0,user: User=Depends(require_super_admin)):
     with _lock:
         _workspace_require(user)
         return history(recipient,before,None)

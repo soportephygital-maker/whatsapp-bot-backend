@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from ..auth import get_current_user, require_operator
+from ..auth import get_current_user, require_operator, SUPER_ADMIN_USERNAME
 from ..database import get_db
 from ..models import AuditLog, Conversation, Message, SupportTicket, User
 from ..services import case_report_runtime_patch  # noqa: F401
@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.11-206'
+UI_VERSION = '2026.12.11-207'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -846,7 +846,7 @@ liveChat=async function(){
   const signature=JSON.stringify([msgs,photos]);if(root.dataset.messageSignature===signature)return;root.dataset.messageSignature=signature;
   const nearBottom=box.scrollHeight-box.scrollTop-box.clientHeight<80,top=box.scrollTop;
   const old=new Map([...box.children].filter(x=>x.dataset.messageKey).map(x=>[x.dataset.messageKey,x]));
-  const nodes=msgs.map((m,i)=>{const key=JSON.stringify([m.id??i,m.direction,m.body,m.created_at,m.sender,m.delivery?.delivery_status,photos.filter(p=>Number(p.message_id)===Number(m.id)).map(p=>p.id)]);if(old.has(key))return old.get(key);const bubble=case191Node('div','bubble '+(m.direction==='inbound'?'in':'out'));bubble.dataset.messageKey=key;bubble.append(case191Node('b','',m.direction==='inbound'?'Cliente':m.sender||'Bot'),case191Node('div','',m.body||''),case191Node('div','muted',history192Date(m.created_at)));const linked=photos.filter(p=>Number(p.message_id)===Number(m.id));for(const photo of linked)bubble.insertBefore(case192Photo(root,photo,box,id),bubble.querySelector('.muted'));if(!linked.length&&/\[imagen recibida\]/i.test(m.body||''))bubble.insertBefore(case191Node('small','case191-muted','Imagen no disponible en este mensaje'),bubble.querySelector('.muted'));if(m.direction==='outbound'&&m.delivery?.delivery_status)bubble.append(case191Node('div','delivery-state','Estado: '+m.delivery.delivery_status));return bubble});
+  const nodes=msgs.map((m,i)=>{const key=JSON.stringify([m.id??i,m.direction,m.body,m.created_at,m.sender,m.delivery?.delivery_status,photos.filter(p=>Number(p.message_id)===Number(m.id)).map(p=>p.id)]);if(old.has(key))return old.get(key);const bubble=case191Node('div','bubble '+(m.direction==='inbound'?'in':'out'));bubble.dataset.messageKey=key;bubble.append(case191Node('b','',m.direction==='inbound'?'Cliente':m.sender||'Bot'),case191Node('div','',m.body||''),case191Node('div','muted',history192Date(m.created_at)));const linked=photos.filter(p=>Number(p.message_id)===Number(m.id));for(const photo of linked)bubble.insertBefore(case192Photo(root,photo,box,id),bubble.querySelector('.muted'));if(!linked.length&&/(imagen recibida|foto recibida|fotografía recibida|fotografía detectada)/i.test(m.body||'')){bubble.insertBefore(case191Node('small','case191-muted','Imagen no disponible en este mensaje'),bubble.querySelector('.muted'));if(desk205Record?.id===id&&desk205Record.can_import_web_photo&&m.direction==='inbound'){const recover=case191Node('button','','Vincular foto de WhatsApp Web');recover.type='button';recover.onclick=()=>desk207Recover(root,desk205Record,m);bubble.append(recover)}}if(m.direction==='outbound'&&m.delivery?.delivery_status)bubble.append(case191Node('div','delivery-state','Estado: '+m.delivery.delivery_status));return bubble});
   if(!nodes.length)nodes.push(case191Node('div','muted','Sin mensajes.'));
   const keep=new Set(nodes);for(const node of [...box.children])if(!keep.has(node)){for(const img of node.querySelectorAll('img'))if(root.case192Urls?.delete(img.src))URL.revokeObjectURL(img.src);node.remove()}nodes.forEach((node,i)=>{if(box.children[i]!==node)box.insertBefore(node,box.children[i]||null)});
   box.scrollTop=nearBottom?box.scrollHeight:top;
@@ -1308,6 +1308,27 @@ openChat=async function(id){
 };
 document.addEventListener('click',e=>{const nav=e.target.closest?.('.ps-side .nav button');if(nav&&nav.id!=='navTickets'&&nav.id!=='navConv'){desk205ChatGen++;desk205Gen++;desk205Record=null}},true);
 
+
+/* UI207: recover a specific image using an explicit verified selection. */
+async function desk207Recover(root,record,message){
+ const token=localStorage.getItem(TK),ticket=record.ticket_id;if(!ticket||!root.isConnected)return;
+ const modal=case191Node('dialog','quick201-dialog quick204-directory'),title=case191Node('h3','','Vincular fotografía al ticket '+(record.ticket_code||ticket)),close=case191Node('button','','Cerrar ×'),notice=case191Node('p','muted','Confirma la identidad del contacto y revisa la foto antes de vincularla. La empresa mostrada es la del chat Web actual; puede diferir del expediente de destino.'),list=case191Node('div','quick204-results'),preview=case191Node('div'),status=case191Node('p','muted'),confirm=case191Node('button','','Confirmar y vincular');
+ close.type=confirm.type='button';confirm.disabled=true;let url='',selected=null,seq=0;
+ function clear(){if(url)URL.revokeObjectURL(url);url='';preview.replaceChildren();confirm.disabled=true}
+ function finish(){clear();modal.remove()}
+ close.onclick=finish;modal.addEventListener('cancel',e=>{e.preventDefault();finish()});
+ modal.append(title,close,notice,list,preview,confirm,status);document.body.append(modal);modal.showModal();status.textContent='Consultando fotos almacenadas en Web…';
+ try{
+  const rows=await api('/api/tickets/'+ticket+'/web-evidence');
+  if(!modal.isConnected||token!==localStorage.getItem(TK))return;
+  status.textContent=rows.length?'Selecciona la fotografía que corresponde a este mensaje.':'No hay fotografías guardadas en la cuenta Web.';
+  for(const row of rows){const b=case191Node('button','quick204-person'),label=case191Node('span','quick204-person-copy');b.type='button';label.append(case191Node('strong','','+'+row.recipient),case191Node('small','',row.current_company+' · '+new Date(row.at*1000).toLocaleString('es-MX')));b.append(label);list.append(b);
+   b.onclick=async()=>{const generation=++seq;selected=null;clear();status.textContent='Cargando vista previa…';try{const res=await fetch('/api/tickets/'+ticket+'/web-evidence/'+row.id,{headers:headers(),cache:'no-store'});if(!res.ok)throw Error('No se pudo obtener la fotografía');const blob=await res.blob();if(generation!==seq||!modal.isConnected||token!==localStorage.getItem(TK))return;if(!['image/jpeg','image/png','image/webp','image/gif'].includes(blob.type))throw Error('Formato de fotografía no compatible');url=URL.createObjectURL(blob);const img=case191Node('img');img.src=url;img.alt='Vista previa de la fotografía';img.style.cssText='max-width:100%;max-height:300px;object-fit:contain';preview.append(img);selected=row;confirm.disabled=false;status.textContent='Verifica que esta fotografía sea la que envió el contacto del ticket.'}catch(e){if(generation===seq&&modal.isConnected)status.textContent=e.message}};
+  }
+  confirm.onclick=async()=>{if(!selected||token!==localStorage.getItem(TK)||!root.isConnected)return;if(!window.confirm('¿Confirmas que esta fotografía de +'+selected.recipient+' pertenece al ticket '+(record.ticket_code||ticket)+' de '+record.company_name+'?'))return;confirm.disabled=true;try{await api('/api/tickets/'+ticket+'/web-evidence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({web_message_id:selected.id,message_id:message.id,confirmed:true})});finish();if(root.isConnected){delete root.dataset.messageSignature;await liveChat()}}catch(e){status.textContent=e.message;confirm.disabled=false}};
+ }catch(e){if(modal.isConnected)status.textContent=e.message}
+}
+
 '''
     marker='\n})();'
     if marker in js:
@@ -1367,6 +1388,7 @@ def _desk205_record(db, user, row):
     return {
         'channel': 'web' if route.startswith('web:') else 'android' if route.startswith('android:') else 'other',
         'advisor_status': request.status if request else '',
+        'can_import_web_photo': bool(ticket and user.role=='admin' and user.username==SUPER_ADMIN_USERNAME),
         'id': conversation.id, 'company_id': conversation.company_id,
         'company_name': company.name if company else 'Sin empresa',
         'wa_user_id': conversation.wa_user_id, 'state': conversation.state,

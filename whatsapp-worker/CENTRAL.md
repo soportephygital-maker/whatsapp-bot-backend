@@ -1,0 +1,3 @@
+# Central pilot
+
+The server launches Node locally with a private temporary worker credential, never exposed to the browser. The Render build must install Node dependencies (`cd whatsapp-worker && npm ci` after generating and reviewing a lockfile). Existing Render build command is Python-only and must be changed separately. Browser profile is ephemeral on the current service unless persistent storage is configured; do not claim session survives deploy. Pilot stays disabled until admin credential remediation and private phone configuration. No paid resources provisioned. Only one authorized test contact, no automatic replies. All authorized browsers see the same in-memory transcript on the single instance.

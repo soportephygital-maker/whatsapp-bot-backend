@@ -75,6 +75,7 @@ def _save_inbound(db,data,conversation,provider_id,ctx):
         raw_payload={'provider':data.metadata.get('transport','android_notification'),
             'device_id':data.device_id,'package_name':data.package_name,
             'notification_key':data.notification_key,'post_time':data.post_time,
+            'reply_capable':bool(data.can_reply),
             'sender_display':data.sender,'sender_key':data.sender_key,
             'advisor_context':dict(ctx),'metadata':data.metadata})
     db.add(row)

@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.10-200'
+UI_VERSION = '2026.12.10-201'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -472,6 +472,7 @@ def _html() -> str:
 @media(min-width:1000px){#companies199 .co199-main>.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:220px}#companies199 .co199-main{padding:8px}}
 </style></head>''', 1)
+    html = html.replace('</head>', '<style id="quick201Style">.quick201-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px;margin-top:10px;border:1px solid #28516f;border-radius:10px;background:#0b2239;max-width:320px}.quick201-actions small{width:100%;color:#9abbd7}.quick201-actions button{flex:1;width:auto!important;margin:0!important;padding:7px!important}.quick201-dialog{width:min(460px,92vw);max-height:85vh;overflow:auto;background:#0b2239;color:#edf6ff;border:1px solid #32658b;border-radius:15px;padding:18px}.quick201-dialog::backdrop{background:#0009}.quick201-dialog input,.quick201-dialog select,.quick201-dialog textarea,.quick201-dialog button{box-sizing:border-box;margin:5px 0;width:100%;padding:9px}.quick201-dialog [hidden]{display:none!important}</style></head>', 1)
     return html
 
 
@@ -635,7 +636,7 @@ async function refreshHome185(){
  try{
   const d=await api('/api/whatsapp-web/pilot/workspace/overview');
   if(home185Root()!==root||localStorage.getItem(TK)!==token)return;
-  home189InboxAccess=Boolean(d.workspace_access);
+  home189InboxAccess=psIsSuperAdmin()&&Boolean(d.workspace_access);
   for(const key of ['waiting','human','auto','tickets'])root.querySelector('[data-home-count="'+key+'"]').textContent=d[key]==null?'—':Number(d[key]);
   root.querySelector('#home185Pending').textContent=d.waiting==null?'Sin permiso':Number(d.waiting)+' pendientes';
   home185Service('home185WA',d.connected,'Conectado','Desconectado');
@@ -1125,6 +1126,59 @@ companyPanel=async function(key){
   return result;
  }finally{co199Busy=false}
 };
+
+
+/* UI201: compact quick actions, independent of the admin inbox. */
+let quick201Busy=false;
+function quick201Close(){document.getElementById('quick201Dialog')?.remove()}
+async function quick201Open(mode){
+ if(quick201Busy)return;
+ quick201Busy=true;const token=localStorage.getItem(TK);
+ try{
+  const access=await api('/api/whatsapp-web/pilot/workspace/access');
+  if(token!==localStorage.getItem(TK))return;
+  if(!['admin','send'].includes(access.mode)){err('Tu usuario no tiene permiso de envío por WhatsApp.');return}
+  quick201Close();
+  const modal=case191Node('dialog','quick201-dialog');modal.id='quick201Dialog';
+  const title=case191Node('h3','',mode==='contacts'?'Contactos de WhatsApp':'Nueva conversación');
+  const close=case191Node('button','','Cerrar ×');close.type='button';close.onclick=quick201Close;
+  const status=case191Node('p','muted',access.connected?'Selecciona un contacto autorizado.':'WhatsApp desconectado. Solicita al administrador que lo vincule.');
+  status.setAttribute('role','status');
+  const search=case191Node('input');search.placeholder='Buscar nombre, tienda o número';
+  const select=case191Node('select');select.setAttribute('aria-label','Contacto');
+  const message=case191Node('textarea');message.placeholder='Escribe el mensaje';message.maxLength=4000;
+  const send=case191Node('button','','Enviar mensaje');send.type='button';send.disabled=!access.connected;
+  const add=case191Node('button','','+ Registrar número nuevo');add.type='button';
+  const form=case191Node('div');form.hidden=true;
+  const fields={};for(const [key,label] of [['phone','Número (10 dígitos o +52)'],['name','Nombre'],['company','Empresa'],['store','Tienda'],['position','Puesto']]){
+   const input=case191Node('input');input.placeholder=label;input.setAttribute('aria-label',label);fields[key]=input;form.append(input)
+  }
+  const consent=case191Node('input');consent.type='checkbox';consent.style.width='auto';
+  const consentLabel=case191Node('label');consentLabel.append(consent,document.createTextNode(' El contacto autorizó recibir mensajes.'));
+  const save=case191Node('button','','Registrar contacto');save.type='button';form.append(consentLabel,save);
+  add.onclick=()=>{form.hidden=!form.hidden};
+  modal.append(title,close,status,search,select,message,send,add,form);document.body.append(modal);modal.showModal();
+  let rows=[];function draw(){const previous=select.value;select.replaceChildren();const empty=case191Node('option','','Selecciona un contacto');empty.value='';select.append(empty);const q=search.value.toLowerCase().trim();for(const c of rows){if(![c.name,c.phone,c.company,c.store].join(' ').toLowerCase().includes(q))continue;const opt=case191Node('option','',[c.name,c.phone,c.store].filter(Boolean).join(' · '));opt.value=String(c.id);select.append(opt)}if([...select.options].some(x=>x.value===previous))select.value=previous}
+  async function reload(){const d=await api('/api/whatsapp-web/pilot/workspace/directory');if(!modal.isConnected||token!==localStorage.getItem(TK))return;rows=d.contacts||[];draw()}
+  search.oninput=draw;
+  save.onclick=async()=>{if(!consent.checked){status.textContent='Confirma la autorización del contacto.';return}save.disabled=true;try{const data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));const d=await api('/api/whatsapp-web/pilot/workspace/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await reload();search.value='';draw();select.value=String(d.contact.id);form.hidden=true;status.textContent='Contacto registrado. Escribe el mensaje para iniciar la conversación.'}catch(e){status.textContent=e.message}finally{save.disabled=false}};
+  send.onclick=async()=>{const c=rows.find(x=>String(x.id)===select.value),text=message.value.trim();if(!c||!text){status.textContent='Selecciona un contacto y escribe un mensaje.';return}send.disabled=true;try{if(token!==localStorage.getItem(TK))throw Error('Sesión cambiada');const opts={method:'POST',headers:{'Content-Type':'application/json'}};await api('/api/whatsapp-web/pilot/workspace/enroll',{...opts,body:JSON.stringify({contact_id:c.id})});if(token!==localStorage.getItem(TK)||!modal.isConnected)throw Error('Sesión cambiada');await api('/api/whatsapp-web/pilot/workspace/send',{...opts,body:JSON.stringify({recipient:c.phone,account:access.account,text})});message.value='';status.textContent='Mensaje puesto en cola. La entrega aún no está confirmada.'}catch(e){status.textContent=e.message}finally{send.disabled=!access.connected}};
+  await reload();
+ }catch(e){err(e.message)}finally{quick201Busy=false}
+}
+function quick201Install(){
+ const host=$('content');if(!host)return;
+ const active=['conv','conversations','tickets','help','contacts','chat'].includes(LIVE_VIEW)&&!$('phygitalHome185')&&!$('phygitalWhatsAppWorkspace');
+ let box=$('quick201Actions');
+ if(!active||!localStorage.getItem(TK)){box?.remove();return}
+ if(box)return;
+ box=case191Node('div','quick201-actions');box.id='quick201Actions';
+ const title=case191Node('small','','Acciones rápidas'),add=case191Node('button','','+ Nuevo'),contactsButton=case191Node('button','','Contactos');
+ add.type=contactsButton.type='button';add.onclick=()=>quick201Open('new');contactsButton.onclick=()=>quick201Open('contacts');box.append(title,add,contactsButton);
+ const left=host.querySelector('.case191-left');(left||host).append(box);
+}
+document.addEventListener('DOMContentLoaded',()=>{const host=$('content');if(host)new MutationObserver(quick201Install).observe(host,{childList:true,subtree:true});quick201Install()});
+document.addEventListener('click',e=>{if(e.target.closest?.('#logoutBtn,.ps-side .nav button'))quick201Close()},true);
 
 '''
     marker='\n})();'

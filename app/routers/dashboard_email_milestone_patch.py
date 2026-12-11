@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.10-201'
+UI_VERSION = '2026.12.11-202'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -472,7 +472,7 @@ def _html() -> str:
 @media(min-width:1000px){#companies199 .co199-main>.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:220px}#companies199 .co199-main{padding:8px}}
 </style></head>''', 1)
-    html = html.replace('</head>', '<style id="quick201Style">.quick201-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px;margin-top:10px;border:1px solid #28516f;border-radius:10px;background:#0b2239;max-width:320px}.quick201-actions small{width:100%;color:#9abbd7}.quick201-actions button{flex:1;width:auto!important;margin:0!important;padding:7px!important}.quick201-dialog{width:min(460px,92vw);max-height:85vh;overflow:auto;background:#0b2239;color:#edf6ff;border:1px solid #32658b;border-radius:15px;padding:18px}.quick201-dialog::backdrop{background:#0009}.quick201-dialog input,.quick201-dialog select,.quick201-dialog textarea,.quick201-dialog button{box-sizing:border-box;margin:5px 0;width:100%;padding:9px}.quick201-dialog [hidden]{display:none!important}</style></head>', 1)
+    html = html.replace('</head>', '<style id="quick201Style">.quick201-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px;margin-top:10px;border:1px solid #28516f;border-radius:10px;background:#0b2239;max-width:320px}#case191Workspace .case191-left>.quick201-actions{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);max-width:none;min-width:0;margin:0;padding:12px;border:0;border-top:1px solid #28516f;border-radius:0;background:#0b2239}#case191Workspace .case191-left>.quick201-actions small{grid-column:1/-1}#case191Workspace .case191-left>.quick201-actions button{min-width:0;white-space:normal;font-size:12px;padding:8px 4px!important} .quick201-actions small{width:100%;color:#9abbd7}.quick201-actions button{flex:1;width:auto!important;margin:0!important;padding:7px!important}.quick201-dialog{width:min(460px,92vw);max-height:85vh;overflow:auto;background:#0b2239;color:#edf6ff;border:1px solid #32658b;border-radius:15px;padding:18px}.quick201-dialog::backdrop{background:#0009}.quick201-dialog input,.quick201-dialog select,.quick201-dialog textarea,.quick201-dialog button{box-sizing:border-box;margin:5px 0;width:100%;padding:9px}.quick201-dialog [hidden]{display:none!important}</style></head>', 1)
     return html
 
 
@@ -790,14 +790,14 @@ function case191Filter(root,rows,id,query=''){
 function case191Arrange(root,id,box,record,rows){
  if(!case191Current(id,box))return;
  const host=$('content'),old=[...host.children],back=$('backChats'),input=$('replyText'),send=$('sendReply');
- const layout=case191Node('div','case191-layout');root.append(layout);
+ const layout=case191Node('div','case191-layout case191-hide-right');root.append(layout);
  const left=case191Node('aside','case191-left'),center=case191Node('section','case191-center'),right=case191Node('aside','case191-right');
  const top=case191Node('div','case191-top');top.append(case191Node('h2','','💬 Conversación de soporte'),case191Node('span','case191-muted','Expediente #'+id+' · Historial autorizado'));
  const leftHead=case191Node('div','case191-left-head'),search=case191Node('input');search.placeholder='Buscar conversación, tienda o ticket…';search.setAttribute('aria-label','Buscar conversaciones autorizadas');const companyFilter=case191Node('select','case192-company-filter');companyFilter.setAttribute('aria-label','Filtrar empresa');for(const [key,label] of [['all','Todas las empresas'],...new Map(rows.map(r=>[String(r.company_id??'unassigned'),r.company_name||'Sin marca']))]){const option=case191Node('option','',label);option.value=key;companyFilter.append(option)}companyFilter.value=String(record?.company_id??'unassigned');if(!companyFilter.value)companyFilter.value='all';leftHead.append(case191Node('h3','','Conversaciones'),companyFilter,search);
  const list=case191Node('div','case191-list');left.append(leftHead,list);
  const chatHead=case191Node('div','case191-chat-head'),identity=case191Node('div','case191-identity'),name=case191Name(record),avatar=case191Node('span','case191-avatar',name.split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase());
  identity.append(case191Node('strong','',name),case191Node('small','',case191Number(record)||'Conversación #'+id));
- const details=case191Node('button','case191-icon','ⓘ');details.type='button';details.title='Mostrar datos y controles del expediente';details.setAttribute('aria-label',details.title);details.setAttribute('aria-expanded','true');details.onclick=()=>{const closed=layout.classList.toggle('case191-hide-right');details.setAttribute('aria-expanded',String(!closed))};
+ const details=case191Node('button','case191-icon','ⓘ');details.type='button';details.title='Mostrar datos y controles del expediente';details.setAttribute('aria-label',details.title);details.setAttribute('aria-expanded','false');details.setAttribute('aria-controls','case202Details');details.onclick=()=>{const closed=layout.classList.toggle('case191-hide-right');details.setAttribute('aria-expanded',String(!closed));details.title=closed?'Mostrar datos y controles del expediente':'Ocultar datos del expediente';details.setAttribute('aria-label',details.title)};
  if(back){back.textContent='←';back.title='Volver a conversaciones';back.setAttribute('aria-label','Volver a conversaciones');chatHead.append(back)}
  chatHead.append(avatar,identity,details);
  const status=case191Node('div','case191-chat-status');status.append(case191Node('span','','● '+(({closed:'Finalizada',human_active:'Atención humana',help_pending:'Esperando asesor',bot_paused:'Chatbot pausado',open:'Conversación abierta'})[record?.status]||'Historial del expediente')));
@@ -806,16 +806,16 @@ function case191Arrange(root,id,box,record,rows){
  center.append(chatHead,status,box,composer);
  const rightHead=case191Node('div','case191-right-head'),close=case191Node('button','case191-icon','×');close.type='button';close.title='Cerrar datos';close.onclick=()=>details.click();rightHead.append(case191Node('h3','','Ticket y cliente'),close);
  const client=case191Node('div','case191-client');for(const [label,value] of [['Empresa',record?.company_name||'Sin identificar'],['Contacto',case191Number(record)||'Por identificar'],['Conversación','#'+id]]){const field=case191Node('div','case191-field');field.append(case191Node('small','',label),case191Node('strong','',value));client.append(field)}
- const tools=case191Node('div','case191-tools');right.append(rightHead,client,tools);
+ const tools=case191Node('div','case191-tools');right.id='case202Details';right.append(rightHead,client,tools);
  // Move existing live nodes, not copies. Preserve ticket tracking, case actions,
  // reply handlers, bot toggle and photographic evidence with their original rights.
  const excluded=new Set([back,input,send,box]);
- for(const node of old){if(excluded.has(node)||node===root)continue;if(node.tagName==='H2'&&node.textContent.trim()==='Chat')continue;
+ for(const node of old){if(excluded.has(node)||node===root||node.id==='quick201Actions')continue;if(node.tagName==='H2'&&node.textContent.trim()==='Chat')continue;
   if(node.tagName==='DIV'&&!node.querySelector('button,input,select,textarea,.card')&&node.children.length===1&&node.firstElementChild?.tagName==='B'&&!node.className)continue;
   tools.append(node);
  }
  layout.append(left,center,right);root.prepend(top);host.replaceChildren(root);
- if(matchMedia('(max-width:1000px)').matches){layout.classList.add('case191-hide-right');details.setAttribute('aria-expanded','false')}
+ quick201Install();
  search.oninput=companyFilter.onchange=()=>case191Filter(root,rows,id,search.value);case191Filter(root,rows,id);
  box.scrollTop=box.scrollHeight;
 }
@@ -1171,11 +1171,14 @@ function quick201Install(){
  const active=['conv','conversations','tickets','help','contacts','chat'].includes(LIVE_VIEW)&&!$('phygitalHome185')&&!$('phygitalWhatsAppWorkspace');
  let box=$('quick201Actions');
  if(!active||!localStorage.getItem(TK)){box?.remove();return}
- if(box)return;
+ const left=host.querySelector('#case191Workspace .case191-left');
+ if(LIVE_VIEW==='chat'&&!left){box?.remove();return}
+ const target=left||host;
+ if(box){if(box.parentElement!==target)target.append(box);return}
  box=case191Node('div','quick201-actions');box.id='quick201Actions';
  const title=case191Node('small','','Acciones rápidas'),add=case191Node('button','','+ Nuevo'),contactsButton=case191Node('button','','Contactos');
  add.type=contactsButton.type='button';add.onclick=()=>quick201Open('new');contactsButton.onclick=()=>quick201Open('contacts');box.append(title,add,contactsButton);
- const left=host.querySelector('.case191-left');(left||host).append(box);
+ target.append(box);
 }
 document.addEventListener('DOMContentLoaded',()=>{const host=$('content');if(host)new MutationObserver(quick201Install).observe(host,{childList:true,subtree:true});quick201Install()});
 document.addEventListener('click',e=>{if(e.target.closest?.('#logoutBtn,.ps-side .nav button'))quick201Close()},true);

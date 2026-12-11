@@ -185,11 +185,19 @@ def handle(db,data,operator):
     provider_id=local_bridge._provider_message_id(data)
     duplicate=db.query(Message).filter_by(provider_message_id=provider_id).first()
     if duplicate:
-        return {'status':'duplicate','should_reply':False,'conversation_id':duplicate.conversation_id}
+        ticket=db.query(SupportTicket).filter_by(conversation_id=duplicate.conversation_id).first()
+        return {'status':'duplicate','should_reply':False,'conversation_id':duplicate.conversation_id,
+                'inbound_message_id':duplicate.id,'ticket_id':ticket.id if ticket and ticket.status!='closed' else None}
     stores=local_bridge._selected_stores(data,db)
     if state==WAITING:
-        _save_inbound(db,data,conversation,provider_id,_context(db,conversation))
-        return _reply(db,data,conversation,'','advisor_waiting',paused=True)
+        inbound=_save_inbound(db,data,conversation,provider_id,_context(db,conversation))
+        ticket=db.query(SupportTicket).filter_by(conversation_id=conversation.id).first()
+        company=db.get(Company,conversation.company_id) if conversation.company_id else None
+        store=db.get(Store,ticket.store_id) if ticket and ticket.store_id else None
+        result=_reply(db,data,conversation,'','advisor_waiting',paused=True,
+                      ticket=ticket if ticket and ticket.status!='closed' else None,company=company,store=store)
+        result['inbound_message_id']=inbound.id
+        return result
     channel=db.query(ConversationChannel).filter_by(conversation_id=conversation.id).first() if conversation else None
     if state not in (DETAILS,REASON):
         had_history=bool(conversation and db.query(Message.id).filter_by(conversation_id=conversation.id,direction='inbound').first())

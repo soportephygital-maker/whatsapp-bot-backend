@@ -10,6 +10,7 @@ import hmac
 import threading
 import logging
 import base64
+import hashlib
 import binascii
 import warnings
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -17,10 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File
 from pydantic import BaseModel, Field
 from .super_admin import require_super_admin
 from ..auth import get_current_user
-from ..services.user_access import allowed_company_ids, permissions_for_user
+from ..services.user_access import allowed_company_ids, permissions_for_user, has_permission, can_access_company
 from ..services import whatsapp_central, whatsapp_web_chatbot as web_bot
 from ..database import SessionLocal
-from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, WhatsAppWebPhoto, Message, SupportTicket, Store, ConversationChannel, HelpRequest
+from ..models import User, Company, Conversation, Contact, GlobalSetting, WhatsAppPilotMessage, WhatsAppPilotAccount, WhatsAppPilotAlert, WhatsAppWebThread, WhatsAppWebPhoto, Message, SupportTicket, Store, ConversationChannel, HelpRequest, CaseAttachment, AuditLog
 from datetime import datetime, timezone
 from io import BytesIO
 from zipfile import ZipFile
@@ -901,8 +902,34 @@ def inbound(data: Inbound, _=Depends(_worker)):
         if not _save_message({"id":data.provider_id,"direction":"inbound","recipient":number,"text":body,"status":"received","at":now},photo=photo):
             return {"accepted":True,"duplicate":True}
         with SessionLocal() as db:
+            prior_thread=web_bot.thread(db,account,number)
+            if prior_thread and prior_thread.conversation_id:
+                prior_case=db.get(Conversation,prior_thread.conversation_id)
+                prior_ticket=db.query(SupportTicket).filter_by(conversation_id=prior_thread.conversation_id).first()
+                if (prior_ticket and prior_ticket.status=="closed") or (prior_case and prior_case.status=="closed" and not prior_ticket):
+                    prior_thread.mode="closed"
+                    prior_thread.pause_until=0
             thread=web_bot.register_inbound(db,account,number,now,admit=bool(stores and not authorized))
             mode=web_bot.effective_mode(thread,now)
+            if thread.conversation_id:
+                case=db.get(Conversation,thread.conversation_id)
+                ticket=db.query(SupportTicket).filter_by(conversation_id=thread.conversation_id).first()
+                if case and ticket and ticket.status!="closed" and (mode=="human" or case.status in ("bot_paused","human_active","help_pending")):
+                    thread.mode="human"
+                    thread.pause_until=0
+                    mode="human"
+                    # Persist actual inbound text/photos in the same case transcript.
+                    key="web-case:"+hashlib.sha256((account+"|"+data.provider_id).encode()).hexdigest()
+                    if not db.query(Message.id).filter_by(provider_message_id=key).first():
+                        incoming=Message(conversation_id=case.id,direction="inbound",sender=number,body=body,
+                            provider_message_id=key,raw_payload={"provider":"whatsapp_web","transport":"whatsapp_web","account":account,"recipient":number})
+                        db.add(incoming)
+                        db.flush()
+                        if photo:
+                            db.add(CaseAttachment(ticket_id=ticket.id,message_id=incoming.id,
+                                filename="foto-whatsapp.jpg",content_type="image/jpeg",size_bytes=len(photo),
+                                data=photo,source="whatsapp_web"))
+                    case.updated_at=datetime.utcnow()
             db.commit()
         # A photograph is evidence, not a text answer to the decision tree.
         # Do not advance a menu or unlock human support on a photo-only message.
@@ -1084,7 +1111,15 @@ def _case_record(db,account,recipient):
 
 def _case_owner(db,record):
     owner=db.get(User,record.get("owner_id")) if record.get("owner_id") else None
-    return owner if owner and owner.username==record.get("owner_name") and _workspace_mode(db,owner) in ("admin","send") else None
+    if not owner or not owner.is_active or owner.username!=record.get("owner_name"):
+        return None
+    if _workspace_mode(db,owner) in ("admin","send"):
+        return owner
+    case=db.get(Conversation,record.get("case_conversation_id")) if record.get("case_conversation_id") else None
+    ticket=db.query(SupportTicket).filter_by(conversation_id=case.id).first() if case else None
+    if case and ticket and ticket.status!="closed" and has_permission(db,owner,"reply_conversations") and can_access_company(db,owner,case.company_id):
+        return owner
+    return None
 
 def _case_view(db,account,recipient,user_id):
     _,record=_case_record(db,account,recipient)
@@ -1382,7 +1417,15 @@ def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
 def _case_job_allowed(row):
     with SessionLocal() as db:
         user=db.get(User,row["actor_id"])
-        if _workspace_mode(db,user) not in ("admin","send"):return False
+        if row.get("unified_case_id"):
+            case=db.get(Conversation,row["unified_case_id"])
+            ticket=db.query(SupportTicket).filter_by(conversation_id=case.id).first() if case else None
+            thread=web_bot.thread(db,_state["bot"],row["recipient"])
+            if not user or not user.is_active or not case or not ticket or ticket.status=="closed" or not thread or thread.conversation_id!=case.id:
+                return False
+            if not has_permission(db,user,"reply_conversations") or not can_access_company(db,user,case.company_id):
+                return False
+        elif _workspace_mode(db,user) not in ("admin","send"):return False
         try:
             _check_case_owner(db,_state["bot"],row["recipient"],user,require_claim=True)
         except HTTPException:
@@ -1487,3 +1530,59 @@ def set_bot_mode(data:WebBotMode,user:User=Depends(get_current_user)):
                     _save_status(row,"unconfirmed")
                     _jobs.pop(job_id,None)
         return response
+
+
+def send_unified_case(conversation_id, text, user_id):
+    """Reply via the approved Web account only for the exact linked active case."""
+    _require_enabled()
+    text=str(text or "").strip()
+    if not text or len(text)>4000:
+        raise HTTPException(422,"Escribe un mensaje de 1 a 4000 caracteres")
+    with _lock:
+        if not _active() or _state["connection"]!="ready" or whatsapp_central.exit_code() is not None:
+            raise HTTPException(409,"WhatsApp Web desconectado. No se envió el mensaje.")
+        account=_state["bot"]
+        if len(_jobs)>=100:
+            raise HTTPException(429,"Cola de WhatsApp llena")
+        allowed=_authorized_contacts()
+        with SessionLocal() as db:
+            user=db.get(User,user_id)
+            case=db.query(Conversation).filter_by(id=conversation_id).with_for_update().first()
+            if not user or not user.is_active or not case or not has_permission(db,user,"reply_conversations") or not can_access_company(db,user,case.company_id):
+                raise HTTPException(403,"No tienes permiso para atender este caso")
+            ticket=db.query(SupportTicket).filter_by(conversation_id=case.id).first()
+            if not ticket or ticket.status=="closed":
+                raise HTTPException(409,"El ticket ya está cerrado")
+            channel=db.query(ConversationChannel).filter_by(conversation_id=case.id).first()
+            thread=db.query(WhatsAppWebThread).filter_by(account=account,conversation_id=case.id).first()
+            if not channel or channel.phone_number_id!="web:"+account or not thread or thread.recipient not in allowed:
+                raise HTTPException(409,"No existe una ruta Web autorizada para este expediente")
+            target=thread.recipient
+            _check_case_owner(db,account,target,user)
+            record_row,record=_case_record(db,account,target)
+            if record_row is None:
+                record_row=GlobalSetting(key=_case_key(account,target))
+                db.add(record_row)
+            record.update(owner_id=user.id,owner_name=user.username,assigned_at=record.get("assigned_at") or time.time(),case_conversation_id=case.id)
+            record_row.value=record
+            record_row.updated_by=user.username
+            thread.mode="human"
+            thread.pause_until=0
+            thread.updated_at=time.time()
+            case.status="bot_paused"
+            case.updated_at=datetime.utcnow()
+            for request in db.query(HelpRequest).filter_by(conversation_id=case.id,status="new").all():
+                request.status="reviewing"
+            job_id=secrets.token_hex(16)
+            message=Message(conversation_id=case.id,direction="outbound",sender=user.username,body=text,
+                raw_payload={"manual":True,"transport":"whatsapp_web","delivery_status":"queued","web_job_id":job_id,"account":account})
+            db.add(message)
+            db.flush()
+            row={"id":job_id,"direction":"outbound","recipient":target,"text":text,"status":"queued","at":time.time(),
+                "actor_id":user.id,"core_message_id":message.id,"unified_case_id":case.id}
+            db.add(WhatsAppPilotMessage(account=account,message_key=job_id,direction="outbound",recipient=target,text=text,status="queued",at=row["at"]))
+            db.add(AuditLog(username=user.username,action="unified_web_reply_queued",entity="conversation",entity_id=str(case.id),details={"message_id":message.id}))
+            mid=message.id
+            db.commit()
+        _jobs[job_id]=row
+        return {"status":"queued","queued":True,"sent":False,"message_id":mid,"transport":"whatsapp_web","chatbot_paused":True}

@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.11-204'
+UI_VERSION = '2026.12.11-205'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -474,6 +474,7 @@ def _html() -> str:
 </style></head>''', 1)
     html = html.replace('</head>', '<style id="quick201Style">.quick201-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px;margin-top:10px;border:1px solid #28516f;border-radius:10px;background:#0b2239;max-width:320px}#case191Workspace .case191-left>.quick201-actions{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);max-width:none;min-width:0;margin:0;padding:12px;border:0;border-top:1px solid #28516f;border-radius:0;background:#0b2239}#case191Workspace .case191-left>.quick201-actions small{grid-column:1/-1}#case191Workspace .case191-left>.quick201-actions button{min-width:0;white-space:normal;font-size:12px;padding:8px 4px!important} .quick201-actions small{width:100%;color:#9abbd7}.quick201-actions button{flex:1;width:auto!important;margin:0!important;padding:7px!important}.quick201-dialog{width:min(460px,92vw);max-height:85vh;overflow:auto;background:#0b2239;color:#edf6ff;border:1px solid #32658b;border-radius:15px;padding:18px}.quick201-dialog::backdrop{background:#0009}.quick201-dialog input,.quick201-dialog select,.quick201-dialog textarea,.quick201-dialog button{box-sizing:border-box;margin:5px 0;width:100%;padding:9px}.quick201-dialog [hidden]{display:none!important}</style></head>', 1)
     html = html.replace('</head>', '<style id="quick204Style">.quick201-dialog.quick204-directory{width:min(820px,94vw);max-height:88dvh}.quick204-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}.quick204-filters label{font-size:12px;color:#b4cce0}.quick204-results{max-height:38vh;overflow:auto;padding:4px 2px;scrollbar-width:thin}.quick204-company{border:1px solid #315b7d;border-radius:12px;margin:8px 0;padding:8px;background:#102c46}.quick204-company>summary,.quick204-store>summary{cursor:pointer;padding:8px;font-weight:700;color:#d9edff}.quick204-store{margin:6px 0 4px 7px;border-left:2px solid #32658b;padding-left:6px}.quick204-person{display:flex!important;align-items:center;text-align:left;gap:12px;background:#0b2035;color:#eef8ff;border:1px solid #2c4d68;border-radius:10px}.quick204-person[aria-pressed=true]{border-color:#55b8ff;background:#153f61;box-shadow:inset 3px 0 #55b8ff}.quick204-person:hover{border-color:#55b8ff}.quick204-avatar{display:grid;place-items:center;background:#205379;color:#d1ebff;width:36px;height:36px;border-radius:50%;flex-shrink:0;font-weight:700}.quick204-person-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.quick204-person-copy small{color:#a5c3db;font-size:12px}.quick204-selected{padding:10px;margin:8px 0;background:#102f49;border-radius:9px;color:#d4eaff}.quick204-actions{display:flex;gap:8px;flex-wrap:wrap}.quick204-actions button{flex:1;min-width:120px}.quick204-composer{border-top:1px solid #315b7d;padding-top:8px}.quick204-count{font-size:12px;color:#a5c3db}.quick204-directory textarea{resize:vertical;min-height:65px}@media(max-width:540px){.quick204-filters{grid-template-columns:1fr}.quick204-results{max-height:31vh}}</style></head>', 1)
+    html = html.replace('</head>', '<style id="case205Style">.case205-list{display:grid;gap:12px}.case205-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.case205-head button{width:auto!important}.case205-card{display:grid;gap:8px;background:#0b2239;border:1px solid #315b7d;border-radius:12px;padding:15px;min-width:0}.case205-card h3,.case205-card p{margin:0;overflow-wrap:anywhere}.case205-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:#b4cce0;font-size:12px}.case205-state{border-radius:12px;background:#153e59;color:#bae6fd;padding:4px 9px;font-size:12px}.case205-state.closed{background:#16463b;color:#b9f5d5}.case205-history .case191-composer{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.case205-new{display:grid;gap:8px;min-width:0;width:100%}.case205-new textarea{width:100%;min-height:85px;resize:vertical}</style></head>', 1)
     return html
 
 
@@ -1240,6 +1241,72 @@ function quick201Install(){
 document.addEventListener('DOMContentLoaded',()=>{const host=$('content');if(host)new MutationObserver(quick201Install).observe(host,{childList:true,subtree:true});quick201Install()});
 document.addEventListener('click',e=>{if(e.target.closest?.('#logoutBtn,.ps-side .nav button'))quick201Close()},true);
 
+
+/* UI205: separate active tickets and read-only closed history. */
+let desk205Gen=0,desk205ChatGen=0,desk205Record=null,desk205Rows=[],desk205Selection={active:null,closed:null};
+const desk205Url='/api/case-desk';
+function desk205Nav(bucket){markDashboardNavActive(bucket==='closed'?'navConv':'navTickets')}
+function desk205Label(r){return r.bucket==='closed'?'Cerrado':r.status==='help_pending'?'Pendiente de atención':['human_active','bot_paused'].includes(r.status)?'En atención':'Abierto'}
+function desk205Name(r){return r.customer_name||case191Number(r)||r.wa_user_id||'Contacto'}
+function desk205Card(r){
+ const card=case191Node('article','case205-card'),meta=case191Node('div','case205-meta');
+ meta.append(case191Node('span','case205-state'+(r.bucket==='closed'?' closed':''),desk205Label(r)),case191Node('span','',r.company_name||'Sin empresa'),case191Node('span','',r.store_name||'Sin tienda'));
+ card.append(case191Node('h3','',r.ticket_code||'Conversación #'+r.id),meta,case191Node('strong','',desk205Name(r)));
+ if(r.description)card.append(case191Node('p','',String(r.description).slice(0,240)));
+ card.append(case191Node('small','muted',history192Date(r.bucket==='closed'?r.closed_at||r.updated_at:r.opened_at||r.updated_at)));
+ const b=case191Node('button','',r.bucket==='closed'?'Consultar historial →':'Atender ticket →');b.type='button';b.onclick=()=>openChat(r.id);card.append(b);return card;
+}
+async function desk205List(bucket,companyId=null){
+ const generation=++desk205Gen;++desk205ChatGen;case191Remember();const token=localStorage.getItem(TK),host=$('content');if(!host)return;
+ desk205Record=null;LIVE_VIEW=bucket==='closed'?'conv':'tickets';LIVE_CHAT_ID=null;desk205Nav(bucket);desk205Selection[bucket]=companyId==null?null:String(companyId);
+ const root=case191Node('section','history192 case205-list'),head=case191Node('div','case205-head'),heading=case191Node('h2','',bucket==='closed'?'Historial de conversaciones':'Tickets pendientes y en atención'),back=case191Node('button','','← Empresas'),search=case191Node('input'),grid=case191Node('div','history192-grid'),info=case191Node('p','muted','Consultando expedientes…'),refresh=case191Node('button','','Actualizar');
+ root.id='case205List';back.type=refresh.type='button';back.hidden=true;search.placeholder='Buscar empresa…';head.append(back,heading,refresh);root.append(head,info,search,grid);host.replaceChildren(root);
+ refresh.onclick=()=>desk205List(bucket,desk205Selection[bucket]);back.onclick=()=>{desk205Selection[bucket]=null;search.value='';draw()};
+ let groups=[];
+ function draw(){
+  const selected=groups.find(g=>g.key===desk205Selection[bucket]),q=search.value.trim().toLowerCase();back.hidden=!selected;grid.replaceChildren();
+  heading.textContent=selected?selected.name+(bucket==='closed'?' · Historial':' · Tickets'):(bucket==='closed'?'Historial de conversaciones':'Tickets pendientes y en atención');
+  info.textContent=bucket==='closed'?'Expedientes cerrados · consulta y nueva solicitud.':'Casos abiertos · responde, da seguimiento y cierra cuando termines.';
+  search.placeholder=selected?'Buscar folio, contacto o tienda…':'Buscar empresa…';
+  if(selected){for(const row of selected.rows){if([row.ticket_code,row.company_name,row.store_name,row.wa_user_id,row.description].join(' ').toLowerCase().includes(q))grid.append(desk205Card(row))}}
+  else for(const g of groups){if(!g.name.toLowerCase().includes(q))continue;const card=history192Card({key:g.key,name:g.name,total:g.rows.length,open:bucket==='active'?g.rows.length:0,closed:bucket==='closed'?g.rows.length:0},()=>{desk205Selection[bucket]=g.key;search.value='';draw()});const label=card.querySelector('.history192-label small');if(label)label.textContent=g.rows.length+(bucket==='closed'?' conversaciones cerradas':' tickets activos');const metrics=card.querySelector('.history192-metrics');if(metrics)metrics.replaceChildren(case191Node('strong','',bucket==='closed'?'Expedientes finalizados':'Pendientes / en atención'));const link=card.querySelector('.history192-link');if(link)link.textContent=bucket==='closed'?'Consultar historial →':'Ver tickets →';grid.append(card)}
+  if(!grid.children.length)grid.append(case191Node('p','muted',bucket==='closed'?'No hay conversaciones cerradas en esta selección.':'No hay tickets pendientes ni en atención en esta selección.'));
+ }
+ try{const data=await api(desk205Url+'?bucket='+bucket);if(generation!==desk205Gen||!root.isConnected||token!==localStorage.getItem(TK))return;const rows=data.rows||[],map=new Map();for(const row of rows){const key=String(row.company_id??'unassigned');if(!map.has(key))map.set(key,{key,name:row.company_name||'Sin empresa',rows:[]});map.get(key).rows.push(row)}groups=[...map.values()].sort((a,b)=>a.name.localeCompare(b.name,'es'));groups.push({key:'all',name:bucket==='closed'?'Todo el historial':'Todos los tickets',rows});if(!groups.some(g=>g.key===desk205Selection[bucket]))desk205Selection[bucket]=null;search.oninput=draw;draw()}catch(e){if(root.isConnected)info.textContent='No se pudo consultar: '+e.message}
+}
+conv=async function(companyId=null){return desk205List('closed',companyId)};
+ticketsView=async function(){return desk205List('active')};
+const desk205Quick=quick201Install;quick201Install=function(){if($('case191Workspace')?.classList.contains('case205-history')){$('quick201Actions')?.remove();return}return desk205Quick()};
+const desk205Arrange=case191Arrange;
+case191Arrange=function(root,id,box,record,rows){
+ if(desk205Record&&Number(desk205Record.id)===Number(id)){record={...record,...desk205Record};if(['active','closed'].includes(record.bucket))rows=desk205Rows;if(record.bucket==='closed')root.classList.add('case205-history')}
+ desk205Arrange(root,id,box,record,rows);
+ if(!root.isConnected||!record||!['active','closed'].includes(record.bucket))return;
+ const bucket=record.bucket,back=$('backChats'),top=root.querySelector('.case191-top h2'),left=root.querySelector('.case191-left-head h3'),state=root.querySelector('.case191-chat-status'),composer=root.querySelector('.case191-composer');
+ desk205Nav(bucket);if(back){back.title=bucket==='closed'?'Volver al historial':'Volver a tickets';back.onclick=()=>desk205List(bucket,desk205Selection[bucket])}
+ if(top)top.textContent=bucket==='closed'?'Historial · Expediente cerrado':'Ticket en atención';if(left)left.textContent=bucket==='closed'?'Conversaciones cerradas':'Tickets activos';if(state)state.textContent='● '+desk205Label(record)+' · '+(record.ticket_code||'Conversación #'+id);
+ if(bucket==='closed'&&composer){
+  composer.replaceChildren(case191Node('span','case191-muted','Expediente cerrado · Solo lectura'));
+  if(record.can_create){const create=case191Node('button','','+ Nueva solicitud / ticket');create.type='button';composer.append(create);create.onclick=()=>{
+    if(composer.querySelector('.case205-new'))return;
+    const form=case191Node('div','case205-new'),description=case191Node('textarea'),confirm=case191Node('button','','Crear nuevo ticket'),cancel=case191Node('button','','Cancelar'),feedback=case191Node('p','muted');description.placeholder='Describe el motivo de la nueva solicitud…';description.maxLength=4000;description.setAttribute('aria-label','Motivo de la nueva solicitud');confirm.type=cancel.type='button';form.append(case191Node('strong','','Nuevo expediente para '+desk205Name(record)),description,confirm,cancel,feedback);composer.append(form);description.focus();cancel.onclick=()=>form.remove();confirm.onclick=async()=>{const text=description.value.trim();if(!text){feedback.textContent='Escribe el motivo de la solicitud.';return}confirm.disabled=cancel.disabled=true;try{const data=await api(desk205Url+'/'+id+'/new-ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({description:text})});if(!root.isConnected)return;desk205Selection.active=String(record.company_id??'unassigned');await openChat(data.conversation_id)}catch(e){feedback.textContent=e.message;confirm.disabled=cancel.disabled=false}};
+   }}
+ }
+ if(bucket==='active'&&composer&&record.can_close){const close=case191Node('button','','Cerrar ticket');close.type='button';close.onclick=async()=>{if(!window.confirm('¿Cerrar este ticket como atendido? Pasará al historial.'))return;close.disabled=true;try{await api('/api/conversaciones/'+id+'/cerrar?resultado=resolved',{method:'POST'});if(root.isConnected)await desk205List('active',desk205Selection.active)}catch(e){err(e.message);close.disabled=false}};composer.append(close)}
+};
+const desk205Open=openChat;
+openChat=async function(id){
+ id=Number(id);if(!Number.isInteger(id)||id<=0)return;const generation=++desk205ChatGen,token=localStorage.getItem(TK);++desk205Gen;
+ try{const record=await api(desk205Url+'/'+id);if(generation!==desk205ChatGen||token!==localStorage.getItem(TK))return;if(!['closed','active'].includes(record.bucket)){desk205Record=null;return desk205Open(id)}
+ const list=await api(desk205Url+'?bucket='+record.bucket);if(generation!==desk205ChatGen||token!==localStorage.getItem(TK))return;desk205Record=record;desk205Rows=list.rows||[];if(record.bucket==='active')return desk205Open(id);
+ // No legacy mutating actions are mounted for a closed case.
+ case191Remember();LIVE_VIEW='chat';LIVE_CHAT_ID=id;const host=$('content');if(!host)return;
+ const back=case191Node('button','','←');back.id='backChats';back.type='button';const box=case191Node('div','card chat');box.id='chatBox';box.append(case191Node('p','muted','Cargando mensajes…'));const meta=case191Node('div','card');meta.append(case191Node('strong','',record.ticket_code||'Expediente cerrado'),case191Node('p','muted','Cerrado: '+history192Date(record.closed_at||record.updated_at)));host.replaceChildren(back,box,meta);const root=case191Node('section','case191-workspace case205-history');root.id='case191Workspace';root.dataset.conversation=String(id);case191Arrange(root,id,box,record,desk205Rows);
+ if(typeof MutationObserver==='function'){const watcher=new MutationObserver(()=>{if(!root.isConnected){for(const url of root.case192Urls||[])URL.revokeObjectURL(url);watcher.disconnect()}});watcher.observe(host,{childList:true})}await liveChat();
+ }catch(e){if(generation===desk205ChatGen)err(e.message)}
+};
+document.addEventListener('click',e=>{const nav=e.target.closest?.('.ps-side .nav button');if(nav&&nav.id!=='navTickets'&&nav.id!=='navConv'){desk205ChatGen++;desk205Gen++;desk205Record=null}},true);
+
 '''
     marker='\n})();'
     if marker in js:
@@ -1269,3 +1336,118 @@ def admin_ai_inspect_media(file: UploadFile = File(...), analyze: bool = Form(Fa
         return ai_media_inspection.inspect_media(data, (file.filename or 'archivo')[:255], analyze=analyze, provider=ai_learning._provider())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+# UI205: distinguish ticket state from the chatbot's reset-to-open state.
+from ..models import Company, Store, ConversationChannel, HelpRequest
+from ..services.user_access import allowed_company_ids, has_permission, require_user_permission
+from ..services.ticketing import ensure_ticket, ticket_code
+
+
+def _desk205_query(db, user):
+    require_user_permission(db, user, 'view_conversations')
+    query = db.query(Conversation, SupportTicket, Company, Store).outerjoin(
+        SupportTicket, SupportTicket.conversation_id == Conversation.id
+    ).outerjoin(Company, Company.id == Conversation.company_id).outerjoin(
+        Store, Store.id == SupportTicket.store_id
+    )
+    allowed = allowed_company_ids(db, user)
+    if allowed is not None:
+        query = query.filter(Conversation.company_id.in_(allowed))
+    return query
+
+
+def _desk205_record(db, user, row):
+    conversation, ticket, company, store = row
+    bucket = ('closed' if ticket.status == 'closed' else 'active') if ticket else (
+        'closed' if conversation.status == 'closed' else 'other')
+    return {
+        'id': conversation.id, 'company_id': conversation.company_id,
+        'company_name': company.name if company else 'Sin empresa',
+        'wa_user_id': conversation.wa_user_id, 'state': conversation.state,
+        'status': 'closed' if bucket == 'closed' else conversation.status, 'bucket': bucket,
+        'ticket_id': ticket.id if ticket else None,
+        'ticket_code': ticket_code(ticket, company, store) if ticket else '',
+        'description': ticket.description if ticket else '',
+        'store_name': store.name if store else '',
+        'opened_at': ticket.opened_at if ticket else None,
+        'closed_at': ticket.closed_at if ticket else None,
+        'updated_at': conversation.updated_at,
+        'can_create': bucket == 'closed' and bool(company and company.is_active) and has_permission(db, user, 'reply_conversations'),
+        'can_close': bucket == 'active' and has_permission(db, user, 'close_cases'),
+    }
+
+
+@router.get('/api/case-desk')
+def desk205_list(bucket: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    from sqlalchemy import and_, or_
+    query = _desk205_query(db, user)
+    if bucket == 'active':
+        query = query.filter(SupportTicket.id.isnot(None), SupportTicket.status != 'closed')
+    elif bucket == 'closed':
+        query = query.filter(or_(SupportTicket.status == 'closed',
+            and_(SupportTicket.id.is_(None), Conversation.status == 'closed')))
+    else:
+        raise HTTPException(status_code=422, detail='Vista de casos inválida')
+    return {'rows': [_desk205_record(db, user, row) for row in query.order_by(
+        Conversation.updated_at.desc(), Conversation.id.desc()).all()]}
+
+
+@router.get('/api/case-desk/{conversation_id}')
+def desk205_detail(conversation_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = _desk205_query(db, user).filter(Conversation.id == conversation_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail='Expediente no disponible')
+    return _desk205_record(db, user, row)
+
+
+class Desk205NewTicket(BaseModel):
+    description: str
+
+
+@router.post('/api/case-desk/{conversation_id}/new-ticket')
+def desk205_new_ticket(conversation_id: int, data: Desk205NewTicket, user: User = Depends(require_operator), db: Session = Depends(get_db)):
+    from datetime import datetime
+    text = data.description.strip()
+    if not text or len(text) > 4000:
+        raise HTTPException(status_code=422, detail='Escribe un motivo de entre 1 y 4000 caracteres')
+    row = _desk205_query(db, user).filter(Conversation.id == conversation_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail='Expediente no disponible')
+    old = db.query(Conversation).filter(Conversation.id == conversation_id).with_for_update().first()
+    if not old:
+        raise HTTPException(status_code=404, detail='Expediente no disponible')
+    db.refresh(old)
+    prior = db.query(SupportTicket).filter(SupportTicket.conversation_id == old.id).first()
+    if (prior and prior.status != 'closed') or (not prior and old.status != 'closed'):
+        raise HTTPException(status_code=409, detail='El expediente todavía está activo')
+    company = db.get(Company, old.company_id) if old.company_id else None
+    if not company or not company.is_active:
+        raise HTTPException(status_code=409, detail='El expediente no tiene una empresa activa')
+    active = db.query(SupportTicket).join(Conversation, Conversation.id == SupportTicket.conversation_id).filter(
+        Conversation.wa_user_id == old.wa_user_id, Conversation.company_id == company.id,
+        SupportTicket.status != 'closed').first()
+    if active:
+        raise HTTPException(status_code=409, detail='Ya existe un ticket activo para este contacto y empresa')
+    channel = db.query(ConversationChannel).filter(ConversationChannel.conversation_id == old.id).first()
+    store_id = prior.store_id if prior and prior.store_id else channel.store_id if channel else None
+    store = db.get(Store, store_id) if store_id else None
+    if store and store.company_id != company.id:
+        store = None
+    new = Conversation(company_id=company.id, wa_user_id=old.wa_user_id, state='humano',
+                       status='help_pending', updated_at=datetime.utcnow())
+    db.add(new)
+    db.flush()
+    if channel:
+        db.add(ConversationChannel(conversation_id=new.id, company_id=company.id,
+            store_id=store.id if store else None, phone_number_id=channel.phone_number_id))
+    previous_request = db.query(HelpRequest).filter(HelpRequest.conversation_id == old.id).order_by(HelpRequest.id.desc()).first()
+    db.add(HelpRequest(company_id=company.id, conversation_id=new.id, wa_user_id=old.wa_user_id,
+        body=text, reason='new_request_from_history', status='new',
+        is_known_contact=bool(previous_request and previous_request.is_known_contact),
+        is_group=bool(previous_request and previous_request.is_group)))
+    ticket = ensure_ticket(db, company=company, store=store, conversation=new, description=text)
+    db.add(AuditLog(username=user.username, action='new_ticket_from_history', entity='support_ticket',
+        entity_id=str(ticket.id), details={'previous_conversation_id':old.id, 'new_conversation_id':new.id,
+        'previous_ticket_id':prior.id if prior else None}))
+    db.commit()
+    return {'conversation_id':new.id, 'ticket_id':ticket.id, 'ticket_code':ticket_code(ticket, company, store)}

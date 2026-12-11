@@ -27,7 +27,7 @@ JS = r"""
  function close(){releasePhotos();releasePhotos=()=>{};clearInterval(timer);timer=null;observer?.disconnect();observer=null;const old=panel;panel=null;old?.remove();button?.classList.remove('ps-active');button?.removeAttribute('aria-current')}
  function clear(){close();button?.remove();button=null}
  async function open(options={}){
-  if(accessMode==='off')return;if(panel?.isConnected){panel.dispatchEvent(new CustomEvent('wa190:select',{detail:options}));return}
+  if(accessMode!=='admin')return;if(panel?.isConnected){panel.dispatchEvent(new CustomEvent('wa190:select',{detail:options}));return}
   const adminView=accessMode==='admin',sendView=adminView||accessMode==='send';
   close();const host=document.getElementById('content');if(!host)return;
   panel=el('section');panel.id='phygitalWhatsAppWorkspace';panel.style.cssText='min-width:0;max-width:100%;color:inherit;display:flex;flex-direction:column;gap:14px';
@@ -535,7 +535,7 @@ JS = r"""
   showDetails.onclick=()=>setDetails(!detailsOpen);caseClose.onclick=()=>setDetails(false);
   settings.open=false;header.classList.add('wa190-header');showDetails.setAttribute('aria-expanded','true');
   const subtitle=el('small','WhatsApp Business · Centro de soporte');subtitle.className='wa190-subtitle';heading.append(subtitle);
-  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-198'));container.append(foot);
+  const foot=el('div','● Historial persistente · Actualización sin salir de la conversación');foot.className='wa190-foot';foot.append(el('span','UI 2026.12.10-201'));container.append(foot);
   if(matchMedia('(max-width:1000px)').matches)setDetails(false);
   input.placeholder='Escribe un mensaje…';input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!send.disabled)send.click()}});
   notesToggle.open=true;
@@ -679,7 +679,7 @@ JS = r"""
  }
  async function verify(){
   if(busy)return;busy=true;
-  try{const token=localStorage.getItem('phygital_token')||'';if(token!==identity){clear();accessMode='off';identity=token}if(!token)return;const access=await api('pilot/workspace/access');if(token!==localStorage.getItem('phygital_token'))return;const next=access.mode||'off';if(next!==accessMode){const wasOpen=Boolean(panel?.isConnected);close();accessMode=next;if(next==='off'){clear();return}if(wasOpen&&button?.isConnected){await open();return}}if(next==='off'){clear();return}if(panel&&!panel.isConnected)close();if(button?.isConnected)return;
+  try{const token=localStorage.getItem('phygital_token')||'';if(token!==identity){clear();accessMode='off';identity=token}if(!token)return;const access=await api('pilot/workspace/access');if(token!==localStorage.getItem('phygital_token'))return;const next=access.mode==='admin'?'admin':'off';if(next!==accessMode){const wasOpen=Boolean(panel?.isConnected);close();accessMode=next;if(next==='off'){clear();return}if(wasOpen&&button?.isConnected){await open();return}}if(next==='off'){clear();return}if(panel&&!panel.isConnected)close();if(button?.isConnected)return;
    const anchor=document.getElementById('navDiagnostics')||document.getElementById('logoutBtn');
    const sidebar=anchor?.closest('aside')||document.querySelector('aside');
    if(!sidebar)return;
@@ -690,7 +690,7 @@ JS = r"""
  document.addEventListener('click',event=>{const nav=event.target.closest?.('.ps-side .nav button');if(panel&&nav&&nav!==button)close()},true);
  document.addEventListener('phygital:open-inbox',async event=>{
   if(accessMode==='off')await verify();
-  if(accessMode!=='off')await open(event.detail||{});
+  if(accessMode==='admin')await open(event.detail||{});
  });
  setInterval(verify,5000);verify();
 })();

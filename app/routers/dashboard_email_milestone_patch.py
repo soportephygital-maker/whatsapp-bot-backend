@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.11-203'
+UI_VERSION = '2026.12.11-204'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -473,6 +473,7 @@ def _html() -> str:
 @media(max-width:820px){#companies199 .co199-layout{grid-template-columns:1fr;min-height:0}#companies199 .co199-sidebar{position:static;max-height:220px}#companies199 .co199-main{padding:8px}}
 </style></head>''', 1)
     html = html.replace('</head>', '<style id="quick201Style">.quick201-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:9px;margin-top:10px;border:1px solid #28516f;border-radius:10px;background:#0b2239;max-width:320px}#case191Workspace .case191-left>.quick201-actions{flex:0 0 auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);max-width:none;min-width:0;margin:0;padding:12px;border:0;border-top:1px solid #28516f;border-radius:0;background:#0b2239}#case191Workspace .case191-left>.quick201-actions small{grid-column:1/-1}#case191Workspace .case191-left>.quick201-actions button{min-width:0;white-space:normal;font-size:12px;padding:8px 4px!important} .quick201-actions small{width:100%;color:#9abbd7}.quick201-actions button{flex:1;width:auto!important;margin:0!important;padding:7px!important}.quick201-dialog{width:min(460px,92vw);max-height:85vh;overflow:auto;background:#0b2239;color:#edf6ff;border:1px solid #32658b;border-radius:15px;padding:18px}.quick201-dialog::backdrop{background:#0009}.quick201-dialog input,.quick201-dialog select,.quick201-dialog textarea,.quick201-dialog button{box-sizing:border-box;margin:5px 0;width:100%;padding:9px}.quick201-dialog [hidden]{display:none!important}</style></head>', 1)
+    html = html.replace('</head>', '<style id="quick204Style">.quick201-dialog.quick204-directory{width:min(820px,94vw);max-height:88dvh}.quick204-filters{display:grid;grid-template-columns:1fr 1fr;gap:10px}.quick204-filters label{font-size:12px;color:#b4cce0}.quick204-results{max-height:38vh;overflow:auto;padding:4px 2px;scrollbar-width:thin}.quick204-company{border:1px solid #315b7d;border-radius:12px;margin:8px 0;padding:8px;background:#102c46}.quick204-company>summary,.quick204-store>summary{cursor:pointer;padding:8px;font-weight:700;color:#d9edff}.quick204-store{margin:6px 0 4px 7px;border-left:2px solid #32658b;padding-left:6px}.quick204-person{display:flex!important;align-items:center;text-align:left;gap:12px;background:#0b2035;color:#eef8ff;border:1px solid #2c4d68;border-radius:10px}.quick204-person[aria-pressed=true]{border-color:#55b8ff;background:#153f61;box-shadow:inset 3px 0 #55b8ff}.quick204-person:hover{border-color:#55b8ff}.quick204-avatar{display:grid;place-items:center;background:#205379;color:#d1ebff;width:36px;height:36px;border-radius:50%;flex-shrink:0;font-weight:700}.quick204-person-copy{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.quick204-person-copy small{color:#a5c3db;font-size:12px}.quick204-selected{padding:10px;margin:8px 0;background:#102f49;border-radius:9px;color:#d4eaff}.quick204-actions{display:flex;gap:8px;flex-wrap:wrap}.quick204-actions button{flex:1;min-width:120px}.quick204-composer{border-top:1px solid #315b7d;padding-top:8px}.quick204-count{font-size:12px;color:#a5c3db}.quick204-directory textarea{resize:vertical;min-height:65px}@media(max-width:540px){.quick204-filters{grid-template-columns:1fr}.quick204-results{max-height:31vh}}</style></head>', 1)
     return html
 
 
@@ -1139,42 +1140,87 @@ async function quick201Open(mode){
   if(token!==localStorage.getItem(TK))return;
   if(!['admin','send'].includes(access.mode)){err('Tu usuario no tiene permiso de envío por WhatsApp.');return}
   quick201Close();
-  const modal=case191Node('dialog','quick201-dialog');modal.id='quick201Dialog';
+  const modal=case191Node('dialog','quick201-dialog quick204-directory');modal.id='quick201Dialog';
   const title=case191Node('h3','',mode==='contacts'?'Contactos de WhatsApp':'Nueva conversación');
   const close=case191Node('button','','Cerrar ×');close.type='button';close.onclick=quick201Close;
   const status=case191Node('p','muted',access.connected?'Selecciona un contacto autorizado.':'WhatsApp desconectado. Solicita al administrador que lo vincule.');
   status.setAttribute('role','status');
-  const search=case191Node('input');search.placeholder='Buscar nombre, tienda o número';
-  const select=case191Node('select');select.setAttribute('aria-label','Contacto');
+  const search=case191Node('input');search.placeholder='Buscar nombre, número, empresa, tienda, puesto o notas';search.setAttribute('aria-label','Buscar contactos');
+  const select=case191Node('select');select.setAttribute('aria-label','Contacto');select.hidden=true;
   const message=case191Node('textarea');message.placeholder='Escribe el mensaje';message.maxLength=4000;
   const send=case191Node('button','','Enviar mensaje');send.type='button';send.disabled=!access.connected;
   const add=case191Node('button','','+ Registrar número nuevo');add.type='button';
   const form=case191Node('div');form.hidden=true;
-  const fields={};for(const [key,label] of [['phone','Número (10 dígitos o +52)'],['name','Nombre'],['company','Empresa'],['store','Tienda'],['position','Puesto']]){
+  const fields={};for(const [key,label] of [['phone','Número (10 dígitos o +52)'],['name','Nombre'],['company','Empresa'],['store','Tienda'],['position','Puesto'],['notes','Notas (opcional)']]){
    const input=case191Node('input');input.placeholder=label;input.setAttribute('aria-label',label);fields[key]=input;form.append(input)
   }
   const consent=case191Node('input');consent.type='checkbox';consent.style.width='auto';
   const consentLabel=case191Node('label');consentLabel.append(consent,document.createTextNode(' El contacto autorizó recibir mensajes.'));
   const save=case191Node('button','','Registrar contacto');save.type='button';
   const back=case191Node('button','','← Volver a contactos');back.type='button';form.prepend(back);form.append(consentLabel,save);
-  const existing=case191Node('div','quick203-existing');existing.append(search,select,message,send,add);
-  const originalTitle=title.textContent;
+  const existing=case191Node('div','quick203-existing');
+  const filters=case191Node('div','quick204-filters'),companyFilter=case191Node('select'),storeFilter=case191Node('select');
+  companyFilter.setAttribute('aria-label','Filtrar por empresa');storeFilter.setAttribute('aria-label','Filtrar por tienda');
+  const companyLabel=case191Node('label','','Empresa'),storeLabel=case191Node('label','','Ubicación / tienda');companyLabel.append(companyFilter);storeLabel.append(storeFilter);filters.append(companyLabel,storeLabel);
+  const count=case191Node('p','quick204-count'),results=case191Node('div','quick204-results'),selection=case191Node('div','quick204-selected','Selecciona un contacto del directorio.');
+  const actions=case191Node('div','quick204-actions'),edit=case191Node('button','','Editar contacto'),remove=case191Node('button','danger','Eliminar contacto');
+  edit.type=remove.type='button';actions.append(add,edit,remove);edit.hidden=remove.hidden=access.mode!=='admin';
+  const composer=case191Node('div','quick204-composer');composer.append(selection,message,send);
+  existing.append(search,filters,count,results,select,composer,actions);
+  const originalTitle=title.textContent;let editing=null;
   const connectionStatus=access.connected?'Selecciona un contacto autorizado.':'WhatsApp desconectado. Solicita al administrador que lo vincule.';
   function switchView(register){
-   existing.hidden=register;form.hidden=!register;title.textContent=register?'Registrar número nuevo':originalTitle;
-   status.textContent=register?'Completa los datos del nuevo contacto.':connectionStatus;
+   existing.hidden=register;form.hidden=!register;title.textContent=register?(editing?'Editar contacto':'Registrar número nuevo'):originalTitle;
+   status.textContent=register?(editing?'Actualiza los datos del contacto.':'Completa los datos del nuevo contacto.'):connectionStatus;
    modal.scrollTop=0;
-   if(register)fields.phone.focus();else search.focus();
+   if(register)(editing?fields.name:fields.phone).focus();else search.focus();
   }
-  add.onclick=()=>switchView(true);
-  back.onclick=()=>{if(!save.disabled)switchView(false)};
+  function resetForm(){editing=null;fields.phone.disabled=false;consentLabel.hidden=false;consent.checked=false;save.textContent='Registrar contacto';for(const field of Object.values(fields))field.value=''}
+  add.onclick=()=>{resetForm();switchView(true)};
+  back.onclick=()=>{if(!save.disabled){resetForm();switchView(false)}};
+  modal.addEventListener('cancel',event=>{event.preventDefault();quick201Close()});
   modal.append(title,close,status,existing,form);document.body.append(modal);modal.showModal();
-  let rows=[];function draw(){const previous=select.value;select.replaceChildren();const empty=case191Node('option','','Selecciona un contacto');empty.value='';select.append(empty);const q=search.value.toLowerCase().trim();for(const c of rows){if(![c.name,c.phone,c.company,c.store].join(' ').toLowerCase().includes(q))continue;const opt=case191Node('option','',[c.name,c.phone,c.store].filter(Boolean).join(' · '));opt.value=String(c.id);select.append(opt)}if([...select.options].some(x=>x.value===previous))select.value=previous}
+  let rows=[],selectedId='',sendingNow=false;
+  const companyOf=c=>String(c.company||'Sin empresa').trim()||'Sin empresa',storeOf=c=>String(c.store||'Sin tienda').trim()||'Sin tienda';
+  const norm=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  function options(node,values,all){const old=node.value;node.replaceChildren();const first=case191Node('option','',all);first.value='';node.append(first);for(const v of [...new Set(values)].sort((a,b)=>a.localeCompare(b,'es'))){const option=case191Node('option','',v);option.value=v;node.append(option)}if([...node.options].some(o=>o.value===old))node.value=old}
+  function updateSelection(){
+   const c=rows.find(x=>String(x.id)===selectedId);select.value=c?selectedId:'';
+   selection.textContent=c?[c.name,'+'+c.phone,companyOf(c),storeOf(c)].join(' · '):'Selecciona un contacto del directorio.';
+   for(const button of results.querySelectorAll('[data-contact-id]'))button.setAttribute('aria-pressed',String(button.dataset.contactId===selectedId));
+   send.disabled=sendingNow||!access.connected||!c;edit.disabled=remove.disabled=sendingNow||!c;
+  }
+  function draw(){
+   options(companyFilter,rows.map(companyOf),'Todas las empresas');
+   const companyRows=rows.filter(c=>!companyFilter.value||companyOf(c)===companyFilter.value);
+   options(storeFilter,companyRows.map(storeOf),'Todas las tiendas');
+   const q=norm(search.value.trim()),visible=companyRows.filter(c=>(!storeFilter.value||storeOf(c)===storeFilter.value)&&norm([c.name,c.phone,c.company,c.store,c.position,c.notes].join(' ')).includes(q));
+   const oldTop=results.scrollTop,collapsed=new Set([...results.querySelectorAll('details:not([open])')].map(n=>n.dataset.group));
+   results.replaceChildren();select.replaceChildren();const blank=case191Node('option','','Selecciona un contacto');blank.value='';select.append(blank);
+   for(const c of rows){const option=case191Node('option','',c.name||c.phone);option.value=String(c.id);select.append(option)}
+   const companies=new Map();for(const c of visible){const name=companyOf(c),store=storeOf(c);if(!companies.has(name))companies.set(name,new Map());const stores=companies.get(name);if(!stores.has(store))stores.set(store,[]);stores.get(store).push(c)}
+   for(const [name,stores] of [...companies].sort((a,b)=>a[0].localeCompare(b[0],'es'))){
+    const group=case191Node('details','quick204-company');group.dataset.group=JSON.stringify([name]);group.open=!!q||!collapsed.has(group.dataset.group);
+    group.append(case191Node('summary','',name+' · '+[...stores.values()].reduce((n,v)=>n+v.length,0)+' contactos'));
+    for(const [store,contacts] of [...stores].sort((a,b)=>a[0].localeCompare(b[0],'es'))){
+     const section=case191Node('details','quick204-store');section.dataset.group=JSON.stringify([name,store]);section.open=!!q||!collapsed.has(section.dataset.group);section.append(case191Node('summary','',store+' · '+contacts.length));
+     for(const c of contacts){const b=case191Node('button','quick204-person');b.type='button';b.dataset.contactId=String(c.id);const label=case191Node('span','quick204-person-copy'),name=String(c.name||'Contacto');label.append(case191Node('strong','',name),case191Node('small','','+'+c.phone+(c.position?' · '+c.position:'')),case191Node('small','','Contacto activo'+(c.notes?' · '+c.notes:'')));b.append(case191Node('span','quick204-avatar',name.split(/\s+/).slice(0,2).map(v=>v[0]).join('').toUpperCase()),label);b.onclick=()=>{if(sendingNow)return;selectedId=String(c.id);updateSelection();status.textContent=access.connected?'Contacto seleccionado. Escribe tu mensaje.':'Contacto seleccionado. WhatsApp desconectado.'};section.append(b)}
+     group.append(section)
+    }
+    results.append(group)
+   }
+   if(!visible.length)results.append(case191Node('p','muted','No hay contactos coincidentes.'));
+   count.textContent=visible.length+' de '+rows.length+' contactos · '+companies.size+' empresas';
+   if(!visible.some(c=>String(c.id)===selectedId))selectedId='';
+   updateSelection();results.scrollTop=oldTop;
+  }
   async function reload(){const d=await api('/api/whatsapp-web/pilot/workspace/directory');if(!modal.isConnected||token!==localStorage.getItem(TK))return;rows=d.contacts||[];draw()}
-  search.oninput=draw;
-  save.onclick=async()=>{if(!consent.checked){status.textContent='Confirma la autorización del contacto.';return}save.disabled=true;try{const data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));const d=await api('/api/whatsapp-web/pilot/workspace/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await reload();search.value='';draw();select.value=String(d.contact.id);for(const field of Object.values(fields))field.value='';consent.checked=false;message.value='';switchView(false);status.textContent=access.connected?'Contacto registrado. Escribe el mensaje para iniciar la conversación.':'Contacto registrado. WhatsApp sigue desconectado.';message.focus()}catch(e){status.textContent=e.message}finally{save.disabled=false}};
-  send.onclick=async()=>{const c=rows.find(x=>String(x.id)===select.value),text=message.value.trim();if(!c||!text){status.textContent='Selecciona un contacto y escribe un mensaje.';return}send.disabled=true;try{if(token!==localStorage.getItem(TK))throw Error('Sesión cambiada');const opts={method:'POST',headers:{'Content-Type':'application/json'}};await api('/api/whatsapp-web/pilot/workspace/enroll',{...opts,body:JSON.stringify({contact_id:c.id})});if(token!==localStorage.getItem(TK)||!modal.isConnected)throw Error('Sesión cambiada');await api('/api/whatsapp-web/pilot/workspace/send',{...opts,body:JSON.stringify({recipient:c.phone,account:access.account,text})});message.value='';status.textContent='Mensaje puesto en cola. La entrega aún no está confirmada.'}catch(e){status.textContent=e.message}finally{send.disabled=!access.connected}};
-  await reload();
+  search.oninput=draw;companyFilter.onchange=()=>{storeFilter.value='';draw()};storeFilter.onchange=draw;
+  edit.onclick=()=>{if(access.mode!=='admin'||sendingNow)return;const c=rows.find(x=>String(x.id)===selectedId);if(!c)return;resetForm();editing=c;for(const [key,field] of Object.entries(fields))field.value=c[key]||'';fields.phone.disabled=true;consentLabel.hidden=true;save.textContent='Guardar cambios';switchView(true)};
+  remove.onclick=async()=>{if(access.mode!=='admin'||sendingNow)return;const c=rows.find(x=>String(x.id)===selectedId);if(!c)return;const confirmation=window.prompt('Eliminar '+c.name+' del directorio de WhatsApp. Se conservará su historial. Escribe ELIMINAR.');if(confirmation!=='ELIMINAR')return;sendingNow=true;updateSelection();try{await api('/api/whatsapp-web/pilot/directory/contact/'+encodeURIComponent(c.phone)+'/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation})});selectedId='';await reload();status.textContent='Contacto eliminado del directorio; historial conservado.'}catch(e){status.textContent=e.message}finally{sendingNow=false;updateSelection()}};
+  save.onclick=async()=>{if(!editing&&!consent.checked){status.textContent='Confirma la autorización del contacto.';return}save.disabled=true;try{const data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));const wasEditing=!!editing;const d=await api(editing?'/api/whatsapp-web/pilot/directory/contact/'+encodeURIComponent(editing.phone):'/api/whatsapp-web/pilot/workspace/contact',{method:editing?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await reload();search.value='';companyFilter.value='';storeFilter.value='';selectedId=String(d.contact.id);draw();resetForm();if(!wasEditing)message.value='';switchView(false);status.textContent=wasEditing?'Contacto actualizado.':access.connected?'Contacto registrado. Escribe el mensaje para iniciar la conversación.':'Contacto registrado. WhatsApp sigue desconectado.';message.focus()}catch(e){status.textContent=e.message}finally{save.disabled=false}};
+  send.onclick=async()=>{if(sendingNow||!access.connected)return;const c=rows.find(x=>String(x.id)===selectedId),text=message.value.trim();if(!c||!text){status.textContent='Selecciona un contacto y escribe un mensaje.';return}sendingNow=true;updateSelection();try{if(token!==localStorage.getItem(TK))throw Error('Sesión cambiada');const opts={method:'POST',headers:{'Content-Type':'application/json'}};await api('/api/whatsapp-web/pilot/workspace/enroll',{...opts,body:JSON.stringify({contact_id:c.id})});if(token!==localStorage.getItem(TK)||!modal.isConnected)throw Error('Sesión cambiada');await api('/api/whatsapp-web/pilot/workspace/send',{...opts,body:JSON.stringify({recipient:c.phone,account:access.account,text})});message.value='';status.textContent='Mensaje puesto en cola. La entrega aún no está confirmada.'}catch(e){status.textContent=e.message}finally{sendingNow=false;updateSelection()}};
+  updateSelection();await reload();
  }catch(e){err(e.message)}finally{quick201Busy=false}
 }
 function quick201Install(){

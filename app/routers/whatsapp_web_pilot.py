@@ -909,6 +909,9 @@ def inbound(data: Inbound, _=Depends(_worker)):
                 if (prior_ticket and prior_ticket.status=="closed") or (prior_case and prior_case.status=="closed" and not prior_ticket):
                     prior_thread.mode="closed"
                     prior_thread.pause_until=0
+                    record_row,record=_case_record(db,account,number)
+                    if record_row:
+                        record_row.value={k:v for k,v in record.items() if k not in ("owner_id","owner_name","assigned_at","case_conversation_id")}
             thread=web_bot.register_inbound(db,account,number,now,admit=bool(stores and not authorized))
             mode=web_bot.effective_mode(thread,now)
             if thread.conversation_id:
@@ -1294,7 +1297,7 @@ def _restricted_overview(user):
         counts=scope(db.query(Company.name,func.count(SupportTicket.id)).join(
             SupportTicket,SupportTicket.company_id==Company.id
         ).filter(SupportTicket.status!="closed"),SupportTicket.company_id).group_by(Company.name).all() if ticket_visible else []
-        requests=scope(db.query(HelpRequest).filter(HelpRequest.status=="new"),HelpRequest.company_id) if perms.get("view_requests") else None
+        requests=scope(db.query(HelpRequest).join(SupportTicket,SupportTicket.conversation_id==HelpRequest.conversation_id).filter(HelpRequest.status=="new",SupportTicket.status!="closed"),HelpRequest.company_id) if perms.get("view_requests") or perms.get("view_conversations") else None
         waiting=requests.count() if requests is not None else None
         rows=[]
         if requests is not None:
@@ -1309,7 +1312,7 @@ def _restricted_overview(user):
                     "issue":str(row.body or "Solicitud de asesor")[:240],
                     "at":row.created_at.replace(tzinfo=timezone.utc).timestamp() if row.created_at else 0})
         conv=scope(db.query(Conversation),Conversation.company_id)
-        human=conv.filter(Conversation.status=="human_active").count() if perms.get("view_conversations") else None
+        human=scope(db.query(HelpRequest.conversation_id).join(SupportTicket,SupportTicket.conversation_id==HelpRequest.conversation_id).filter(HelpRequest.status=="reviewing",SupportTicket.status!="closed"),HelpRequest.company_id).distinct().count() if perms.get("view_conversations") else None
         auto=conv.filter(Conversation.status=="open").count() if perms.get("view_conversations") else None
         account=_account()
         config=web_bot.config(db,account)
@@ -1322,40 +1325,9 @@ def _restricted_overview(user):
 
 @router.get("/workspace/overview")
 def workspace_overview(user: User=Depends(get_current_user)):
-    """Operational overview available independently of inbox access."""
+    """One queue of advisor requests from both transports, with company scope."""
     with _lock:
-        if _workspace_mode_by_id(user.id)!="admin":
-            return _restricted_overview(user)
-        snapshot=_workspace_case_snapshot(status(None),user)
-        contacts=snapshot.get("contacts",[])
-        pending=[c for c in contacts if c.get("bot_mode")=="human" and not c.get("owner_id")]
-        latest={m["recipient"]:m for m in snapshot.get("messages",[])}
-        with SessionLocal() as db:
-            counts=db.query(Company.name,func.count(SupportTicket.id)).join(
-                SupportTicket,SupportTicket.company_id==Company.id
-            ).filter(SupportTicket.status!="closed").group_by(Company.name).all()
-            ids=[c["ticket_id"] for c in pending if c.get("ticket_id")]
-            tickets={t.id:t for t in db.query(SupportTicket).filter(SupportTicket.id.in_(ids)).all()} if ids else {}
-            rows=[]
-            for c in pending:
-                ticket=tickets.get(c.get("ticket_id"))
-                last=latest.get(c["phone"],{})
-                description=ticket.description if ticket else ""
-                # Prefer the issue in the saved intake, not the final bot acknowledgement.
-                if description and "Situación:" in description:
-                    description=description.split("Situación:",1)[1].strip()
-                timestamp=ticket.opened_at.replace(tzinfo=timezone.utc).timestamp() if ticket and ticket.opened_at else last.get("at",0)
-                rows.append({"recipient":c["phone"],"name":c.get("name",""),
-                    "company":c.get("company_name") or c.get("company") or "Sin marca",
-                    "store":c.get("store_name") or c.get("store") or "Por identificar",
-                    "ticket":c.get("ticket_code") or "", "issue":str(description or "Solicitud de asesor")[:240],
-                    "at":timestamp,"priority":c.get("priority","normal")})
-            rows.sort(key=lambda c:({"critica":0,"alta":1}.get(c["priority"],2),c["at"]))
-            return {"connected":bool(snapshot.get("connected")),"bot_enabled":bool(snapshot.get("automatic_replies")),
-                "waiting":len(pending),"human":sum(c.get("bot_mode")=="human" and bool(c.get("owner_id")) for c in contacts),
-                "auto":sum(c.get("bot_mode")=="auto" for c in contacts) if snapshot.get("automatic_replies") else 0,
-                "tickets":sum(n for _,n in counts),"distribution":[{"company":name,"count":n} for name,n in sorted(counts)],
-                "pending":rows[:50],"workspace_access":True,"summary_source":"whatsapp_web"}
+        return _restricted_overview(user)
 
 @router.get("/workspace/photo/{cursor}")
 def workspace_photo(cursor:int,account:str,recipient:str,user:User=Depends(require_super_admin)):
@@ -1408,7 +1380,16 @@ def workspace_send(data: Outbound,user: User=Depends(get_current_user)):
     with _lock:
         mode=_workspace_require(user,sending=True)
         with SessionLocal() as db:
-            _check_case_owner(db,_account(),_phone(data.recipient) if data.recipient else _state["recipient"],user,require_claim=True)
+            account=_account()
+            target=_phone(data.recipient) if data.recipient else _state["recipient"]
+            if data.account and _phone(data.account)!=account:
+                raise HTTPException(409,"La cuenta vinculada cambió")
+            thread=web_bot.thread(db,account,target)
+            ticket=db.query(SupportTicket).filter_by(conversation_id=thread.conversation_id).first() if thread and thread.conversation_id else None
+            case_id=thread.conversation_id if ticket and ticket.status!="closed" else None
+            _check_case_owner(db,account,target,user,require_claim=not bool(case_id))
+        if case_id:
+            return send_unified_case(case_id,data.text,user.id)
         response=send(data,None)
         _jobs[response["id"]]["actor_id"]=user.id
         return response

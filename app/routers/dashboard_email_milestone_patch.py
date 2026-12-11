@@ -14,7 +14,7 @@ from . import dashboard_image_gallery_patch, image_evidence_listo_patch, image_e
 router = APIRouter(tags=['dashboard-ui-email-milestone'])
 router.include_router(image_evidence_listo_patch.router)
 router.include_router(image_evidence_patch.router)
-UI_VERSION = '2026.12.11-202'
+UI_VERSION = '2026.12.11-203'
 DIAGNOSTICS_BASE_URL = 'https://whatsapp-bot-backend-142e.onrender.com'
 
 
@@ -1155,13 +1155,24 @@ async function quick201Open(mode){
   }
   const consent=case191Node('input');consent.type='checkbox';consent.style.width='auto';
   const consentLabel=case191Node('label');consentLabel.append(consent,document.createTextNode(' El contacto autorizó recibir mensajes.'));
-  const save=case191Node('button','','Registrar contacto');save.type='button';form.append(consentLabel,save);
-  add.onclick=()=>{form.hidden=!form.hidden};
-  modal.append(title,close,status,search,select,message,send,add,form);document.body.append(modal);modal.showModal();
+  const save=case191Node('button','','Registrar contacto');save.type='button';
+  const back=case191Node('button','','← Volver a contactos');back.type='button';form.prepend(back);form.append(consentLabel,save);
+  const existing=case191Node('div','quick203-existing');existing.append(search,select,message,send,add);
+  const originalTitle=title.textContent;
+  const connectionStatus=access.connected?'Selecciona un contacto autorizado.':'WhatsApp desconectado. Solicita al administrador que lo vincule.';
+  function switchView(register){
+   existing.hidden=register;form.hidden=!register;title.textContent=register?'Registrar número nuevo':originalTitle;
+   status.textContent=register?'Completa los datos del nuevo contacto.':connectionStatus;
+   modal.scrollTop=0;
+   if(register)fields.phone.focus();else search.focus();
+  }
+  add.onclick=()=>switchView(true);
+  back.onclick=()=>{if(!save.disabled)switchView(false)};
+  modal.append(title,close,status,existing,form);document.body.append(modal);modal.showModal();
   let rows=[];function draw(){const previous=select.value;select.replaceChildren();const empty=case191Node('option','','Selecciona un contacto');empty.value='';select.append(empty);const q=search.value.toLowerCase().trim();for(const c of rows){if(![c.name,c.phone,c.company,c.store].join(' ').toLowerCase().includes(q))continue;const opt=case191Node('option','',[c.name,c.phone,c.store].filter(Boolean).join(' · '));opt.value=String(c.id);select.append(opt)}if([...select.options].some(x=>x.value===previous))select.value=previous}
   async function reload(){const d=await api('/api/whatsapp-web/pilot/workspace/directory');if(!modal.isConnected||token!==localStorage.getItem(TK))return;rows=d.contacts||[];draw()}
   search.oninput=draw;
-  save.onclick=async()=>{if(!consent.checked){status.textContent='Confirma la autorización del contacto.';return}save.disabled=true;try{const data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));const d=await api('/api/whatsapp-web/pilot/workspace/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await reload();search.value='';draw();select.value=String(d.contact.id);form.hidden=true;status.textContent='Contacto registrado. Escribe el mensaje para iniciar la conversación.'}catch(e){status.textContent=e.message}finally{save.disabled=false}};
+  save.onclick=async()=>{if(!consent.checked){status.textContent='Confirma la autorización del contacto.';return}save.disabled=true;try{const data=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value.trim()]));const d=await api('/api/whatsapp-web/pilot/workspace/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});await reload();search.value='';draw();select.value=String(d.contact.id);for(const field of Object.values(fields))field.value='';consent.checked=false;message.value='';switchView(false);status.textContent=access.connected?'Contacto registrado. Escribe el mensaje para iniciar la conversación.':'Contacto registrado. WhatsApp sigue desconectado.';message.focus()}catch(e){status.textContent=e.message}finally{save.disabled=false}};
   send.onclick=async()=>{const c=rows.find(x=>String(x.id)===select.value),text=message.value.trim();if(!c||!text){status.textContent='Selecciona un contacto y escribe un mensaje.';return}send.disabled=true;try{if(token!==localStorage.getItem(TK))throw Error('Sesión cambiada');const opts={method:'POST',headers:{'Content-Type':'application/json'}};await api('/api/whatsapp-web/pilot/workspace/enroll',{...opts,body:JSON.stringify({contact_id:c.id})});if(token!==localStorage.getItem(TK)||!modal.isConnected)throw Error('Sesión cambiada');await api('/api/whatsapp-web/pilot/workspace/send',{...opts,body:JSON.stringify({recipient:c.phone,account:access.account,text})});message.value='';status.textContent='Mensaje puesto en cola. La entrega aún no está confirmada.'}catch(e){status.textContent=e.message}finally{send.disabled=!access.connected}};
   await reload();
  }catch(e){err(e.message)}finally{quick201Busy=false}

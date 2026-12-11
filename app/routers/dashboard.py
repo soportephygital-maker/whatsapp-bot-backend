@@ -114,6 +114,25 @@ def _latest_android_context(db: Session, conversation_id: int) -> dict:
     for row in rows:
         payload = row.raw_payload or {}
         if payload.get('provider') == 'android_notification':
+            if 'reply_capable' in payload:
+                return payload
+            # Older advisor intake records omitted this flag. Recover only
+            # evidence for the exact same Android notification and device.
+            key = payload.get('notification_key')
+            device = payload.get('device_id')
+            if key and device:
+                candidates = db.query(Message).filter(
+                    Message.conversation_id == conversation_id,
+                    Message.raw_payload['notification_key'].as_string() == key,
+                    Message.raw_payload['device_id'].as_string() == device,
+                ).order_by(Message.id.desc()).limit(100).all()
+                for candidate in candidates:
+                    evidence = candidate.raw_payload or {}
+                    if evidence.get('transport') == 'whatsapp_web' or evidence.get('provider') == 'whatsapp_web':
+                        continue
+                    capability = evidence.get('reply_capable', evidence.get('can_reply'))
+                    if isinstance(capability, bool):
+                        return {**payload, 'reply_capable': capability}
             return payload
     return {}
 
